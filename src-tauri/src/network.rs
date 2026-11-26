@@ -652,9 +652,14 @@ async fn connect_path(
     let mut config = quinn::ClientConfig::new(Arc::new(crypto));
     config.transport_config(transport());
     source.set_port(0);
-    let mut endpoint = Endpoint::client(source).map_err(|e| {
-        format!("Could not use the local address {source} to reach {destination}. {e}")
-    })?;
+    let runtime = quinn::default_runtime().ok_or("No async runtime available for pairing.")?;
+    // Quinn's client helper requests a dual-stack socket. Windows rejects
+    // binding one to a specific IPv6 address, so bind directly by family.
+    let mut endpoint = UdpSocket::bind(source)
+        .and_then(|socket| Endpoint::new(quinn::EndpointConfig::default(), None, socket, runtime))
+        .map_err(|e| {
+            format!("Could not use the local address {source} to reach {destination}. {e}")
+        })?;
     endpoint.set_default_client_config(config);
     let connection = endpoint
         .connect(destination, HOST_NAME)

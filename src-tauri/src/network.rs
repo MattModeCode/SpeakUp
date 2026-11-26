@@ -1,5 +1,5 @@
 use std::{
-    net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4},
+    net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket},
     sync::Arc,
     time::Duration,
 };
@@ -23,7 +23,7 @@ pub struct Interface {
     pub name: String,
 }
 
-fn local_interfaces() -> Vec<(String, Ipv4Addr, Ipv4Addr)> {
+fn local_interfaces() -> Vec<(String, Ipv4Addr, u8)> {
     if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
@@ -31,7 +31,9 @@ fn local_interfaces() -> Vec<(String, Ipv4Addr, Ipv4Addr)> {
             if_addrs::IfAddr::V4(address)
                 if !address.ip.is_loopback() && !address.ip.is_unspecified() =>
             {
-                Some((entry.name, address.ip, address.netmask))
+                // On Windows, prefixlen comes from the unicast address. The
+                // dependency's netmask can come from the /32 host prefix.
+                Some((entry.name, address.ip, address.prefixlen))
             }
             _ => None,
         })
@@ -51,30 +53,63 @@ pub fn interfaces() -> Vec<Interface> {
     result
 }
 
+fn lan_peer(local: Ipv4Addr, prefix: u8, peer: Ipv4Addr) -> bool {
+    if peer == local
+        || peer.is_unspecified()
+        || peer.is_loopback()
+        || peer.is_multicast()
+        || peer.is_broadcast()
+        || peer.octets()[0] == 0
+    {
+        return false;
+    }
+
+    if !(1..=31).contains(&prefix) {
+        return false;
+    }
+    let mask = u32::MAX << (32 - prefix);
+    let network = u32::from(local) & mask;
+    let peer = u32::from(peer);
+    // A /31 point-to-point link has no subnet broadcast address.
+    (peer & mask) == network && (prefix == 31 || (peer != network && peer != (network | !mask)))
+}
+
 pub fn is_local_peer(interface: Ipv4Addr, peer: SocketAddr) -> bool {
     let SocketAddr::V4(peer) = peer else {
         return false;
     };
-    local_interfaces().into_iter().any(|(_, address, mask)| {
-        let mask = u32::from(mask);
-        address == interface
-            && mask != 0
-            && u32::from(address) & mask == u32::from(*peer.ip()) & mask
-    })
-}
-
-fn source_address(destination: Ipv4Addr) -> Option<Ipv4Addr> {
     local_interfaces()
         .into_iter()
-        .filter(|(_, address, mask)| {
-            let mask = u32::from(*mask);
-            mask != 0
-                && u32::from(*address) & mask == u32::from(destination) & mask
-                && *address != destination
-                && u32::from(destination) | mask != u32::MAX
-        })
-        .max_by_key(|(_, _, mask)| u32::from(*mask).count_ones())
+        .any(|(_, address, prefix)| address == interface && lan_peer(address, prefix, *peer.ip()))
+}
+
+fn source_address(destination: SocketAddrV4) -> Option<Ipv4Addr> {
+    let candidates: Vec<_> = local_interfaces()
+        .into_iter()
+        .filter(|(_, address, prefix)| lan_peer(*address, *prefix, *destination.ip()))
+        .collect();
+    if let [(_, address, _)] = candidates.as_slice() {
+        return Some(*address);
+    }
+    if candidates.is_empty() {
+        return None;
+    }
+
+    let preferred = route_source(destination);
+    candidates
+        .into_iter()
+        .max_by_key(|(_, address, prefix)| (Some(*address) == preferred, *prefix))
         .map(|(_, address, _)| address)
+}
+
+fn route_source(destination: SocketAddrV4) -> Option<Ipv4Addr> {
+    // Connecting a UDP socket selects a route without sending a datagram.
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect(destination).ok()?;
+    match socket.local_addr().ok()? {
+        SocketAddr::V4(source) => Some(*source.ip()),
+        SocketAddr::V6(_) => None,
+    }
 }
 
 #[derive(Clone)]
@@ -247,8 +282,11 @@ impl ServerCertVerifier for PinnedCertificate {
 }
 
 pub async fn connect(invite: &Invite) -> Result<(Endpoint, Connection), String> {
-    let source = source_address(*invite.address.ip()).ok_or_else(|| {
-        "The speaker laptop is outside this laptop’s local network. Check Wi-Fi or direct Ethernet.".to_owned()
+    let source = source_address(invite.address).ok_or_else(|| {
+        format!(
+            "No usable local route to {}. On the host, select the address for the Wi-Fi or Ethernet connection you share, then copy a fresh invite.",
+            invite.address.ip()
+        )
     })?;
     connect_from(invite, source).await
 }
@@ -336,6 +374,21 @@ pub fn valid_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_lan_addresses_and_rejects_off_link_public_peers() {
+        let ip = |octets: [u8; 4]| Ipv4Addr::from(octets);
+        assert!(lan_peer(ip([172, 18, 51, 54]), 21, ip([172, 18, 54, 2])));
+        assert!(lan_peer(ip([192, 168, 1, 20]), 24, ip([192, 168, 1, 50])));
+        assert!(!lan_peer(ip([192, 168, 1, 20]), 32, ip([192, 168, 1, 50])));
+        assert!(!lan_peer(ip([192, 168, 1, 20]), 24, ip([192, 168, 2, 20])));
+        assert!(lan_peer(ip([169, 254, 1, 20]), 16, ip([169, 254, 2, 20])));
+        assert!(lan_peer(ip([203, 0, 113, 0]), 31, ip([203, 0, 113, 1])));
+        assert!(!lan_peer(ip([192, 168, 1, 20]), 24, ip([192, 168, 1, 255])));
+        assert!(!lan_peer(ip([192, 168, 1, 20]), 24, ip([192, 168, 1, 0])));
+        assert!(!lan_peer(ip([192, 168, 1, 20]), 24, ip([203, 0, 113, 20])));
+        assert!(!lan_peer(ip([169, 254, 1, 20]), 32, ip([169, 254, 2, 20])));
+    }
 
     #[test]
     fn invite_rejects_wrong_shape_and_non_local_destination_types() {

@@ -18,9 +18,11 @@ const HOST_NAME: &str = "speakup.local";
 const CONTROL_LIMIT: usize = 512;
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Interface {
     pub address: String,
     pub name: String,
+    pub is_virtual: bool,
 }
 
 fn local_interfaces() -> Vec<(String, Ipv4Addr, u8)> {
@@ -40,17 +42,69 @@ fn local_interfaces() -> Vec<(String, Ipv4Addr, u8)> {
         .collect()
 }
 
-pub fn interfaces() -> Vec<Interface> {
-    let mut result: Vec<_> = local_interfaces()
+/// Whether another device could share a subnet with this address. A /32 has no
+/// neighbours, and 192.0.0.0/24 is reserved for protocol use, including the
+/// 464XLAT address that stands in for IPv4 on IPv6-only networks.
+fn pairable(address: Ipv4Addr, prefix: u8) -> bool {
+    (1..=31).contains(&prefix) && address.octets()[..3] != [192, 0, 0]
+}
+
+/// Adapters that usually lead to a virtual machine, VPN or peer radio. They are
+/// still offered, because macOS Internet Sharing and Hyper-V external switches
+/// use these names for real networks.
+fn is_virtual(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    // bridge0 is Thunderbolt Bridge; macOS numbers generated bridges from 100.
+    let generated_bridge = name
+        .strip_prefix("bridge")
+        .and_then(|number| number.parse::<u32>().ok())
+        .is_some_and(|number| number >= 100);
+    generated_bridge
+        || ["utun", "ppp", "ipsec", "vmnet", "awdl", "llw", "anpi"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+        // Windows reports friendly names, so a VPN with a generic one is missed.
+        || [
+            "vmware",
+            "virtualbox",
+            "default switch",
+            "vethernet (nat)",
+            "docker",
+            "wsl",
+            "tailscale",
+            "zerotier",
+            "vpn",
+            "tap-windows",
+            "nordlynx",
+        ]
+        .iter()
+        .any(|part| name.contains(part))
+}
+
+/// The addresses a host can offer, most likely shared network first.
+fn host_choices(entries: Vec<(String, Ipv4Addr, u8)>, route: Option<Ipv4Addr>) -> Vec<Interface> {
+    let mut usable: Vec<_> = entries
         .into_iter()
-        .map(|(name, address, _)| Interface {
+        .filter(|(_, address, prefix)| pairable(*address, *prefix))
+        .map(|(name, address, _)| (is_virtual(&name), Some(address) != route, name, address))
+        .collect();
+    usable.sort();
+    let mut result: Vec<_> = usable
+        .into_iter()
+        .map(|(is_virtual, _, name, address)| Interface {
             name,
             address: address.to_string(),
+            is_virtual,
         })
         .collect();
-    result.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.address.cmp(&b.address)));
     result.dedup_by(|a, b| a.address == b.address);
     result
+}
+
+pub fn interfaces() -> Vec<Interface> {
+    // A documentation address follows the default route.
+    let route = route_source(SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), PORT));
+    host_choices(local_interfaces(), route)
 }
 
 fn lan_peer(local: Ipv4Addr, prefix: u8, peer: Ipv4Addr) -> bool {
@@ -98,7 +152,9 @@ fn source_address(destination: SocketAddrV4) -> Option<Ipv4Addr> {
     let preferred = route_source(destination);
     candidates
         .into_iter()
-        .max_by_key(|(_, address, prefix)| (Some(*address) == preferred, *prefix))
+        .max_by_key(|(name, address, prefix)| {
+            (!is_virtual(name), Some(*address) == preferred, *prefix)
+        })
         .map(|(_, address, _)| address)
 }
 
@@ -191,7 +247,10 @@ fn transport() -> Arc<TransportConfig> {
 }
 
 pub fn host(address: Ipv4Addr) -> Result<(Endpoint, Invite), String> {
-    if !local_interfaces().iter().any(|(_, ip, _)| *ip == address) {
+    if !local_interfaces()
+        .iter()
+        .any(|(_, ip, prefix)| *ip == address && pairable(*ip, *prefix))
+    {
         return Err("The selected network interface is no longer available.".into());
     }
     make_host(SocketAddrV4::new(address, PORT))
@@ -283,10 +342,14 @@ impl ServerCertVerifier for PinnedCertificate {
 
 pub async fn connect(invite: &Invite) -> Result<(Endpoint, Connection), String> {
     let source = source_address(invite.address).ok_or_else(|| {
-        format!(
-            "No usable local route to {}. On the host, select the address for the Wi-Fi or Ethernet connection you share, then copy a fresh invite.",
-            invite.address.ip()
-        )
+        if interfaces().iter().all(|choice| choice.is_virtual) {
+            "This laptop has no IPv4 address that the speaker laptop can reach. IPv6-only networks, including some phone hotspots, cannot pair. Join the same Wi-Fi as the speaker laptop or use an Ethernet cable.".to_owned()
+        } else {
+            format!(
+                "This laptop is not on the same network as {}. On the host, select the address for the Wi-Fi or Ethernet connection you share, then copy a fresh invite. If this laptop is on an IPv6-only network, such as some phone hotspots, join the same Wi-Fi as the speaker laptop or use an Ethernet cable.",
+                invite.address.ip()
+            )
+        }
     })?;
     connect_from(invite, source).await
 }
@@ -316,7 +379,10 @@ pub(crate) async fn connect_from(
     let connection = tokio::time::timeout(Duration::from_secs(5), connection)
         .await
         .map_err(|_| {
-            "Could not reach the speaker laptop. Check the connection and firewall.".to_owned()
+            format!(
+                "No reply from {}. On the speaker laptop, allow SpeakUp! through the firewall (on Windows, include public networks). On macOS 15 or later, allow it under Privacy & Security, Local Network, on both laptops. Guest and school Wi-Fi may block laptops from reaching each other; an Ethernet cable avoids that.",
+                invite.address.ip()
+            )
         })?
         .map_err(|e| {
             format!("Could not verify or reach the speaker laptop. Copy a fresh invite. {e}")
@@ -388,6 +454,75 @@ mod tests {
         assert!(!lan_peer(ip([192, 168, 1, 20]), 24, ip([192, 168, 1, 0])));
         assert!(!lan_peer(ip([192, 168, 1, 20]), 24, ip([203, 0, 113, 20])));
         assert!(!lan_peer(ip([169, 254, 1, 20]), 32, ip([169, 254, 2, 20])));
+    }
+
+    #[test]
+    fn this_mac_with_vm_bridges_and_ipv6_only_wifi_offers_no_default_address() {
+        let entry = |name: &str, ip: [u8; 4], prefix| (name.to_owned(), Ipv4Addr::from(ip), prefix);
+        let choices = host_choices(
+            vec![
+                entry("bridge100", [172, 16, 155, 1], 24),
+                entry("bridge101", [172, 16, 67, 1], 24),
+                entry("en0", [192, 0, 0, 2], 32),
+            ],
+            Some(Ipv4Addr::new(192, 0, 0, 2)),
+        );
+        // The CLAT address cannot be reached by another device.
+        assert!(choices.iter().all(|choice| choice.address != "192.0.0.2"));
+        assert_eq!(choices.len(), 2);
+        assert!(choices.iter().all(|choice| choice.is_virtual));
+    }
+
+    #[test]
+    fn physical_networks_are_listed_before_virtual_adapters() {
+        let entry = |name: &str, ip: [u8; 4], prefix| (name.to_owned(), Ipv4Addr::from(ip), prefix);
+        let names = |entries, route: [u8; 4]| {
+            host_choices(entries, Some(Ipv4Addr::from(route)))
+                .into_iter()
+                .map(|choice| choice.name)
+                .collect::<Vec<_>>()
+        };
+        let windows = vec![
+            entry("Ethernet", [169, 254, 7, 7], 16),
+            entry("VMware Network Adapter VMnet8", [192, 168, 80, 1], 24),
+            entry("vEthernet (WSL)", [172, 29, 0, 1], 20),
+            entry("Wi-Fi", [192, 168, 1, 20], 24),
+        ];
+        assert_eq!(
+            names(windows, [192, 168, 1, 20])[..2],
+            ["Wi-Fi", "Ethernet"]
+        );
+        // A VPN can own the default route without being the shared network.
+        let vpn = vec![
+            entry("utun4", [10, 8, 0, 2], 24),
+            entry("bridge0", [169, 254, 3, 3], 16),
+            entry("en0", [192, 168, 1, 20], 24),
+        ];
+        assert_eq!(names(vpn, [10, 8, 0, 2]), ["bridge0", "en0", "utun4"]);
+        // A Hyper-V external switch is the real network when it is all there is.
+        let hyper_v = vec![
+            entry("vEthernet (Default Switch)", [172, 20, 0, 1], 20),
+            entry("vEthernet (External)", [192, 168, 1, 30], 24),
+        ];
+        assert_eq!(names(hyper_v, [192, 168, 1, 30])[0], "vEthernet (External)");
+        for name in [
+            "ppp0",
+            "ipsec0",
+            "vEthernet (Default Switch)",
+            "OpenVPN TAP-Windows6",
+            "NordLynx",
+        ] {
+            assert!(is_virtual(name), "{name}");
+        }
+        for name in [
+            "en0",
+            "bridge0",
+            "Wi-Fi",
+            "Ethernet 2",
+            "vEthernet (External)",
+        ] {
+            assert!(!is_virtual(name), "{name}");
+        }
     }
 
     #[test]

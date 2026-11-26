@@ -25,7 +25,7 @@ type Session = {
   pending: Pending[];
 };
 type Devices = {
-  interfaces: { address: string; name: string }[];
+  interfaces: { address: string; name: string; isVirtual: boolean }[];
   inputs: { id: string; name: string; channels: number }[];
 };
 
@@ -149,10 +149,15 @@ function renderInterfaces(preferLinkLocal = false) {
   const wired = hostNetwork.value === "wired";
   const direct = hostNetwork.value === "direct";
   const networks = [...devices.interfaces];
-  if (direct) networks.sort((a, b) => Number(!a.address.startsWith("169.254.")) - Number(!b.address.startsWith("169.254.")));
+  // The backend lists the likeliest shared network first and virtual adapters last.
+  if (direct) networks.sort((a, b) => Number(a.isVirtual) - Number(b.isVirtual) || Number(!a.address.startsWith("169.254.")) - Number(!b.address.startsWith("169.254.")));
   const hadAddress = !!hostInterface.value;
-  resetSelect(hostInterface, networks.map(({ address, name }) => new Option(`${name} · ${address}`, address)), "No network addresses found");
-  const linkLocal = networks.find(({ address }) => address.startsWith("169.254."));
+  const onlyVirtual = networks.length > 0 && networks.every(({ isVirtual }) => isVirtual);
+  const options = networks.map(({ address, name, isVirtual }) => new Option(`${name} · ${address}${isVirtual ? " · virtual" : ""}`, address));
+  // Never preselect a virtual adapter: another laptop usually cannot reach it.
+  if (onlyVirtual) options.unshift(new Option("Choose an address", ""));
+  resetSelect(hostInterface, options, "No network addresses found");
+  const linkLocal = networks.find(({ address, isVirtual }) => !isVirtual && address.startsWith("169.254."));
   if (direct && linkLocal && (preferLinkLocal || !hadAddress)) hostInterface.value = linkLocal.address;
   hostInterface.hidden = wired;
   hostInterface.disabled = wired || networks.length === 0;
@@ -161,8 +166,8 @@ function renderInterfaces(preferLinkLocal = false) {
   startHost.disabled = !wired && !hostInterface.value;
   const hint = wired
     ? "Connect a stereo line input to this laptop, then add it as a source in the mixer."
-    : !networks.length
-      ? "Connect to Wi-Fi or Ethernet, then refresh the address list."
+    : !networks.length || onlyVirtual
+      ? `No address here that another laptop can normally reach. IPv6-only networks, including some phone hotspots, cannot pair. Join the same Wi-Fi as the sender or connect an Ethernet cable, then refresh.${onlyVirtual ? " Choose a virtual address only for a virtual machine or Internet Sharing." : ""}`
       : direct
         ? "Choose the Ethernet address, usually starting with 169.254 on a direct cable."
         : "Connect the sending laptops to the same local network.";

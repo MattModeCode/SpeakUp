@@ -5,13 +5,19 @@ Send system audio from a Windows laptop or Mac to one speaker laptop. The speake
 ## Connect two laptops
 
 1. Install SpeakUp! on both laptops. Open **Host audio** on the laptop connected to the speakers.
-2. Choose **Shared Wi-Fi or LAN** or **Direct Ethernet**, select the host’s network address, and start hosting. Copy the invite. Treat it as a password for the current session.
+2. Choose **Shared Wi-Fi or LAN** or **Direct Ethernet**, select the host’s network interface, and start hosting. Copy the invite. Treat it as a password for the current session.
 3. Open **Send audio** on the other laptop. Enter its name, paste the invite, and send the request. Approve the request on the speaker laptop.
 4. On Windows, keep audio playing throughout the sender’s mute check. On macOS, allow system audio recording when prompted and play a sound to confirm capture. While sharing, the sender’s local playback is suppressed and the host’s mixer controls the incoming level.
 
-Windows support is scoped to system audio on one default shared-mode playback device. Apps routing audio elsewhere, exclusive audio sessions, and protected media can prevent reliable sharing. If the mute check fails, verify the output in Windows Sound settings or use a wired input. Allow SpeakUp! on the local network and the host’s firewall if prompted. For direct Ethernet, connect the laptops through Ethernet ports or USB Ethernet adapters, wait for both to receive addresses, and choose the Ethernet interface on the host. For a direct cable without DHCP, choose a `169.254.x.x` link-local address. Guest networks that isolate devices will prevent pairing. SpeakUp! uses UDP port 53772 on the selected host interface.
+Windows support is scoped to system audio on one default shared-mode playback device. Apps routing audio elsewhere, exclusive audio sessions, and protected media can prevent reliable sharing. If the mute check fails, verify the output in Windows Sound settings or use a wired input.
 
-Both laptops need IPv4 addresses on the same network. IPv6-only networks, including some phone hotspots, cannot pair: an address such as `192.0.0.2` is a translation address that other devices cannot reach, so SpeakUp! hides it. Addresses marked **virtual** belong to virtual machines, VPNs or Internet Sharing and are never selected for you. There is no automatic discovery; the invite carries the host's address. macOS builds are ad-hoc signed, so after installing a new build, allow audio and local network access again if pairing or capture stops working.
+### Choose a network
+
+- **Shared Wi-Fi or LAN.** Connect both laptops to the same local network. The invite includes usable IPv4 and IPv6 addresses on the selected host interface. The sender tries the compatible addresses automatically. Hotspots and guest networks may isolate devices from each other, even when both devices have addresses. Allow SpeakUp! on the trusted network and in the host’s firewall if prompted. SpeakUp! uses UDP port 53772.
+- **Direct Ethernet.** Connect the laptops through Ethernet ports or USB Ethernet adapters, then select the host’s Ethernet interface. Without a router, wait for link-local addresses starting with `169.254.` or `fe80:` and refresh the network list. Use those addresses for pairing on the direct cable.
+- **Routed networks.** If a trusted network routes traffic between the laptops, open **Advanced network settings** on the host and enable **Allow routed connections**. Select the host interface whose address the sender can reach. Interfaces marked **virtual** may belong to a VPN, a virtual machine, or Internet Sharing. Select one explicitly when that is the intended connection. This setting is off by default. Invite authentication and host approval still apply.
+
+IPv4-only same-network invites also work with older versions of SpeakUp!. Update the sender for an IPv6 or routed invite. On macOS, allow audio and local network access again if pairing or capture stops working after installing a new build.
 
 ## Use a cable without sender software
 

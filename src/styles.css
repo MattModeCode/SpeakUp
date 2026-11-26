@@ -53,6 +53,10 @@ html, body, .app { min-height: 100%; }
 .settings details { padding-top: var(--space-sm); border-top: 1px solid var(--edge); }
 .settings summary { width: fit-content; cursor: pointer; font-weight: 550; }
 .settings details p { margin: var(--space-sm) 0 var(--space-xs); color: var(--muted); max-width: 65ch; }
+.network-options summary { width: fit-content; cursor: pointer; font-size: 13px; font-weight: 550; }
+.routed-choice { display: flex; align-items: center; gap: var(--space-sm); width: fit-content; min-height: 32px; cursor: pointer; }
+.routed-choice input { margin: 0; accent-color: var(--ink); }
+#invite-addresses { overflow-wrap: anywhere; }
 @media (max-width: 720px) {
   .page { padding-inline: var(--column-gap); }
   .audio-source { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--space-md); }

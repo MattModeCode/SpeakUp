@@ -1,6 +1,6 @@
 use std::{
     array,
-    net::Ipv4Addr,
+    net::SocketAddr,
     sync::{
         atomic::{AtomicU64, Ordering::Relaxed},
         Arc, Mutex,
@@ -11,7 +11,10 @@ use std::{
 use quinn::{Connection, Endpoint, Incoming};
 use serde::Serialize;
 use tauri::{Manager, State};
-use tokio::sync::{oneshot, Semaphore};
+use tokio::{
+    sync::{oneshot, Semaphore},
+    task::JoinSet,
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -321,21 +324,17 @@ async fn get_devices() -> Result<Devices, String> {
 }
 
 #[tauri::command]
-fn start_host(app: State<'_, App>, address: String, direct: bool) -> Result<(), String> {
-    let address = if address.is_empty() {
-        None
-    } else {
-        Some(
-            address
-                .parse::<Ipv4Addr>()
-                .map_err(|_| "Select a valid local network interface.")?,
-        )
-    };
+fn start_host(
+    app: State<'_, App>,
+    address: String,
+    direct: bool,
+    routed: bool,
+) -> Result<(), String> {
     let app = app.inner().clone();
     let host = Arc::new(Host::new(direct));
     let (id, stop) = app.start(Role::Host(host.clone()), "starting")?;
     tauri::async_runtime::spawn(async move {
-        let result = run_host(app.clone(), id, host, address, stop).await;
+        let result = run_host(app.clone(), id, host, address, routed, stop).await;
         app.finish(id, result.err());
     });
     Ok(())
@@ -345,7 +344,8 @@ async fn run_host(
     app: App,
     id: u64,
     host: Arc<Host>,
-    address: Option<Ipv4Addr>,
+    address: String,
+    routed: bool,
     stop: CancellationToken,
 ) -> Result<(), String> {
     let report_app = app.clone();
@@ -358,16 +358,52 @@ async fn run_host(
     if stop.is_cancelled() {
         return Ok(());
     }
-    let Some(address) = address else {
+    if address.is_empty() {
         app.update(id, Some("hosting"), None);
         stop.cancelled().await;
         return Ok(());
-    };
-    let (endpoint, invite) = network::host(address)?;
+    }
+    let (endpoints, invite) = network::host(&address, routed)?;
+    let listeners = endpoints
+        .into_iter()
+        .map(|endpoint| endpoint.local_addr().map(|address| (endpoint, address)))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| format!("Could not read the listening address. {err}"))?;
     host.state.lock().unwrap().invite = Some(invite.encode());
     app.update(id, Some("hosting"), None);
-    accept_senders(app, host, stop, endpoint, address, invite.token).await;
+    let admission = Admission {
+        token: invite.token,
+        routed,
+        available: Arc::new(Semaphore::new(HANDSHAKES)),
+    };
+    let mut workers = JoinSet::new();
+    for (endpoint, address) in listeners {
+        workers.spawn(accept_senders(
+            app.clone(),
+            host.clone(),
+            stop.clone(),
+            endpoint,
+            address,
+            admission.clone(),
+        ));
+    }
+    let _ = workers.join_next().await;
+    let was_stopped = stop.is_cancelled();
+    stop.cancel();
+    while workers.join_next().await.is_some() {}
+    if !was_stopped {
+        return Err(
+            "A network listener stopped. Start hosting again and copy a fresh invite.".into(),
+        );
+    }
     Ok(())
+}
+
+#[derive(Clone)]
+struct Admission {
+    token: [u8; 32],
+    routed: bool,
+    available: Arc<Semaphore>,
 }
 
 async fn accept_senders(
@@ -375,26 +411,26 @@ async fn accept_senders(
     host: Arc<Host>,
     stop: CancellationToken,
     endpoint: Endpoint,
-    address: Ipv4Addr,
-    token: [u8; 32],
+    address: SocketAddr,
+    admission: Admission,
 ) {
-    let available = Arc::new(Semaphore::new(HANDSHAKES));
     loop {
         let attempt = tokio::select! {
             _ = stop.cancelled() => break,
             attempt = endpoint.accept() => match attempt { Some(attempt) => attempt, None => break },
         };
-        if !network::is_local_peer(address, attempt.remote_address()) {
+        if !admission.routed && !network::is_local_peer(address, attempt.remote_address()) {
             attempt.refuse();
             continue;
         }
-        let Ok(permit) = available.clone().try_acquire_owned() else {
+        let Ok(permit) = admission.available.clone().try_acquire_owned() else {
             attempt.refuse();
             continue;
         };
         let host = host.clone();
         let stop = stop.child_token();
         let id = app.next_id();
+        let token = admission.token;
         tokio::spawn(async move {
             let _permit = permit;
             receive_sender(host, stop, attempt, token, id).await;
@@ -429,8 +465,20 @@ async fn receive_sender(
         .zip(token)
         .fold(0, |difference, (a, b)| difference | (a ^ b))
         != 0;
-    if invalid_token || !network::valid_name(&request.name) {
-        reject(&mut send, "That invite or device name is invalid.".into()).await;
+    if invalid_token {
+        reject(
+            &mut send,
+            "The speaker laptop could not validate the invite. Copy a fresh one.".into(),
+        )
+        .await;
+        return;
+    }
+    if !network::valid_name(&request.name) {
+        reject(
+            &mut send,
+            "The speaker laptop rejected the device name.".into(),
+        )
+        .await;
         return;
     }
     let (reply, decision) = oneshot::channel();
@@ -543,7 +591,7 @@ async fn run_sender(
                     app.update(id, Some("waiting"), None);
                 }
                 Reply::Accepted if waiting => break,
-                Reply::Rejected(error) => return Err(error),
+                Reply::Rejected(error) => return Err(format!("Pairing request rejected. {error}")),
                 _ => return Err("The speaker laptop sent an invalid pairing response.".into()),
             }
         }
@@ -743,7 +791,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_waiting_sender_gets_no_mixer_slot_until_approved() {
-        use std::net::SocketAddrV4;
+        use std::net::{Ipv4Addr, SocketAddrV4};
 
         let (endpoint, invite) =
             network::make_host(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -842,6 +890,36 @@ mod tests {
             .await
             .is_ok());
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn routed_listener_allows_handshake_from_a_peer_outside_its_lan_policy() {
+        use std::net::{Ipv4Addr, SocketAddrV4};
+
+        for routed in [false, true] {
+            let (endpoint, invite) =
+                network::make_host(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let stop = CancellationToken::new();
+            let address = endpoint.local_addr().unwrap();
+            // Loopback is excluded by the production LAN policy. It provides
+            // a reachable peer for both admission modes without a second NIC.
+            let server = tokio::spawn(accept_senders(
+                App::default(),
+                Arc::new(Host::new(true)),
+                stop.clone(),
+                endpoint,
+                address,
+                Admission {
+                    token: invite.token,
+                    routed,
+                    available: Arc::new(Semaphore::new(HANDSHAKES)),
+                },
+            ));
+            let joined = network::connect_from(&invite, Ipv4Addr::LOCALHOST).await;
+            stop.cancel();
+            server.await.unwrap();
+            assert_eq!(joined.is_ok(), routed);
+        }
     }
 
     #[test]

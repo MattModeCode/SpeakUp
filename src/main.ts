@@ -25,7 +25,7 @@ type Session = {
   pending: Pending[];
 };
 type Devices = {
-  interfaces: { address: string; name: string; isVirtual: boolean }[];
+  interfaces: { id: string; address: string; addresses: string[]; name: string; isVirtual: boolean }[];
   inputs: { id: string; name: string; channels: number }[];
 };
 
@@ -53,6 +53,7 @@ const hostForm = element<HTMLFormElement>("host-form");
 const sendForm = element<HTMLFormElement>("send-form");
 const hostNetwork = element<HTMLSelectElement>("host-network");
 const hostInterface = element<HTMLSelectElement>("host-interface");
+const hostRouted = element<HTMLInputElement>("host-routed");
 const hostHint = element("host-hint");
 const startHost = element<HTMLButtonElement>("start-host");
 const stop = element<HTMLButtonElement>("stop");
@@ -145,33 +146,54 @@ function resetSelect(select: HTMLSelectElement, options: HTMLOptionElement[], pl
   if (options.some((option) => option.value === previous)) select.value = previous;
 }
 
+function directRank(network: Devices["interfaces"][number]) {
+  if (network.addresses.some((address) => address.startsWith("169.254."))) return 0;
+  if (/ethernet|thunderbolt/i.test(network.name)) return 1;
+  if (network.addresses.some((address) => /^fe[89ab][0-9a-f]:/i.test(address))) return 2;
+  return 3;
+}
+
+function renderNetworkDetails() {
+  const wired = hostNetwork.value === "wired";
+  const direct = hostNetwork.value === "direct";
+  const selected = devices.interfaces.find(({ id }) => id === hostInterface.value);
+  const inviteAddresses = element("invite-addresses");
+  inviteAddresses.hidden = wired || !selected || selected.addresses.length < 2;
+  writeText(inviteAddresses, selected ? `Available addresses include ${selected.addresses.join(", ")}.` : "");
+  element("network-options").hidden = wired;
+  hostRouted.disabled = wired;
+  startHost.disabled = !wired && !selected;
+  const hint = wired
+    ? "Connect a stereo line input to this laptop, then add it as a source in the mixer."
+    : !devices.interfaces.length
+      ? "No usable network interface found. Connect both laptops to the same Wi-Fi or try Ethernet, then refresh."
+      : !selected
+        ? "Select a network interface that the sending laptop can reach."
+        : direct
+          ? "Choose Ethernet for a direct cable. Without a router, look for an address starting with 169.254 or fe80."
+          : "Connect the sending laptops to the same local network.";
+  writeText(hostHint, hint);
+}
+
 function renderInterfaces(preferLinkLocal = false) {
   const wired = hostNetwork.value === "wired";
   const direct = hostNetwork.value === "direct";
   const networks = [...devices.interfaces];
   // The backend lists the likeliest shared network first and virtual adapters last.
-  if (direct) networks.sort((a, b) => Number(a.isVirtual) - Number(b.isVirtual) || Number(!a.address.startsWith("169.254.")) - Number(!b.address.startsWith("169.254.")));
+  if (direct) networks.sort((a, b) => Number(a.isVirtual) - Number(b.isVirtual) || directRank(a) - directRank(b));
   const hadAddress = !!hostInterface.value;
   const onlyVirtual = networks.length > 0 && networks.every(({ isVirtual }) => isVirtual);
-  const options = networks.map(({ address, name, isVirtual }) => new Option(`${name} · ${address}${isVirtual ? " · virtual" : ""}`, address));
+  const options = networks.map(({ id, address, name, isVirtual }) => new Option(`${name} · ${address}${isVirtual ? " · virtual" : ""}`, id));
   // Never preselect a virtual adapter: another laptop usually cannot reach it.
   if (onlyVirtual) options.unshift(new Option("Choose an address", ""));
   resetSelect(hostInterface, options, "No network addresses found");
-  const linkLocal = networks.find(({ address, isVirtual }) => !isVirtual && address.startsWith("169.254."));
-  if (direct && linkLocal && (preferLinkLocal || !hadAddress)) hostInterface.value = linkLocal.address;
+  const ethernet = networks.find((network) => !network.isVirtual && directRank(network) <= 1);
+  if (direct && ethernet && (preferLinkLocal || !hadAddress)) hostInterface.value = ethernet.id;
   hostInterface.hidden = wired;
   hostInterface.disabled = wired || networks.length === 0;
   element("interface-label").hidden = wired;
   element("refresh-network").hidden = wired;
-  startHost.disabled = !wired && !hostInterface.value;
-  const hint = wired
-    ? "Connect a stereo line input to this laptop, then add it as a source in the mixer."
-    : !networks.length || onlyVirtual
-      ? `No address here that another laptop can normally reach. IPv6-only networks, including some phone hotspots, cannot pair. Join the same Wi-Fi as the sender or connect an Ethernet cable, then refresh.${onlyVirtual ? " Choose a virtual address only for a virtual machine or Internet Sharing." : ""}`
-      : direct
-        ? "Choose the Ethernet address, usually starting with 169.254 on a direct cable."
-        : "Connect the sending laptops to the same local network.";
-  writeText(hostHint, hint);
+  renderNetworkDetails();
 }
 
 function renderPairs() {
@@ -395,6 +417,7 @@ function renderState(previousRole: Session["role"]) {
   element("host-panel").hidden = !hosting;
   element("sender-panel").hidden = !sending;
   if (roleChange && !hosting) showWiredForm(false);
+  if (roleChange && previousRole === "host") hostRouted.checked = false;
   stop.hidden = !active;
   stop.disabled = phase === "stopping";
   element("role-pill").hidden = !active;
@@ -453,7 +476,7 @@ settingsNav.addEventListener("click", () => navigate("settings"));
 hostMode.addEventListener("click", () => setRole("host"));
 sendMode.addEventListener("click", () => setRole("sender"));
 hostNetwork.addEventListener("change", () => renderInterfaces(true));
-hostInterface.addEventListener("change", () => { startHost.disabled = !hostInterface.value; });
+hostInterface.addEventListener("change", renderNetworkDetails);
 element("refresh-network").addEventListener("click", () => void refreshDevices());
 element("refresh-inputs").addEventListener("click", () => void refreshDevices());
 wiredDevice.addEventListener("change", renderPairs);
@@ -468,7 +491,11 @@ hostForm.addEventListener("submit", (event) => {
   event.preventDefault();
   if (startHost.disabled) return;
   const wired = hostNetwork.value === "wired";
-  void changeSession("start_host", { address: wired ? "" : hostInterface.value, direct: hostNetwork.value === "direct" })
+  void changeSession("start_host", {
+    address: wired ? "" : hostInterface.value,
+    direct: hostNetwork.value === "direct",
+    routed: !wired && hostRouted.checked,
+  })
     .then((ok) => { if (ok && wired && state.role === "host") showWiredForm(true, true); });
 });
 sendForm.addEventListener("submit", (event) => {

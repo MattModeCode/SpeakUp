@@ -47,10 +47,16 @@
             <div class="field-grid">
               <label for="host-network">Connection</label>
               <select id="host-network"><option value="network">Shared Wi-Fi or LAN</option><option value="direct">Direct Ethernet</option><option value="wired">Wired inputs only</option></select>
-              <label for="host-interface" id="interface-label">Network address</label>
-              <select id="host-interface" aria-describedby="host-hint"></select>
+              <label for="host-interface" id="interface-label">Network interface</label>
+              <select id="host-interface" aria-describedby="host-hint invite-addresses"></select>
             </div>
             <p id="host-hint" class="muted body-small"></p>
+            <p id="invite-addresses" class="muted body-small" hidden></p>
+            <details id="network-options" class="network-options">
+              <summary>Advanced network settings</summary>
+              <label class="routed-choice"><input id="host-routed" type="checkbox" aria-describedby="routed-hint"> Allow routed connections</label>
+              <p id="routed-hint" class="muted body-small">For trusted networks that route traffic between the laptops, such as a private VPN. Every sender still needs your approval.</p>
+            </details>
             <div class="form-actions"><button class="ink-button" id="start-host" type="submit">Start hosting</button><button class="text-button" id="refresh-network" type="button">Refresh network</button></div>
           </form>
           <form id="send-form" class="group setup-group" aria-labelledby="send-title" hidden>
@@ -66,7 +72,7 @@
         <div id="host-panel" class="panel-stack" hidden>
           <section id="invite-panel" class="group invite-group" aria-labelledby="invite-title" hidden>
             <div class="panel-heading"><svg aria-hidden="true"><use href="#link-icon"/></svg><h2 id="invite-title">Session invite</h2></div>
-            <p class="muted body-small">Share this invite with a laptop running SpeakUp! on the same network.</p>
+            <p class="muted body-small">Share this invite privately with the sending laptop, then approve its join request.</p>
             <div class="inline-fields"><input id="host-invite" type="text" readonly aria-label="Session invite" spellcheck="false"><button id="copy-invite" class="chip-button" type="button">Copy invite</button></div>
           </section>
           <section class="group requests-group" id="pending-panel" aria-labelledby="pending-title" hidden>
@@ -108,8 +114,9 @@
           </section>
           <section class="group" aria-labelledby="connection-title">
             <h2 id="connection-title">Connection help</h2>
-            <details><summary>Shared Wi-Fi or LAN</summary><p>Connect both laptops to the same local network. If pairing times out, allow SpeakUp! on your trusted network in the system firewall. Guest networks may block connections between laptops.</p></details>
-            <details><summary>Direct Ethernet</summary><p>Connect the laptops with Ethernet and choose the host’s Ethernet address. On a direct cable without a router, wait for an address starting with 169.254 and refresh the address list.</p></details>
+            <details><summary>Shared Wi-Fi or LAN</summary><p>Connect both laptops to the same local network. An invite can use IPv4 or IPv6. If pairing times out, allow SpeakUp! in the system firewall on your trusted network. Guest networks and some hotspots block connections between laptops.</p></details>
+            <details><summary>Direct Ethernet</summary><p>Connect the laptops with Ethernet and choose the Ethernet interface on the host. Without a router, wait for a local address starting with 169.254 or fe80, then refresh the network list.</p></details>
+            <details><summary>Routed networks</summary><p>If a trusted network routes traffic between the laptops, open Advanced network settings on the host and enable Allow routed connections. Choose the interface the sender can reach. The host still approves each join request. Both laptops need an updated SpeakUp! for routed or IPv6 invites.</p></details>
             <details><summary>Wired inputs only</summary><p>Connect the sender’s wired audio output to a class-compliant USB stereo line input on the host. Choose Wired inputs only on the host, then add the input and channel pair in the mixer.</p></details>
             <details><summary>System audio permission</summary><p>If macOS blocks sharing, check Screen &amp; System Audio Recording in Privacy &amp; Security. Allow audio input access if macOS requests it for your USB interface.</p></details>
           </section>

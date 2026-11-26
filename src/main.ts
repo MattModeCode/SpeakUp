@@ -1,0 +1,516 @@
+import { invoke } from "@tauri-apps/api/core";
+import "./design-system/tokens.css";
+import "./design-system/bundle.css";
+import "./styles.css";
+
+type Source = {
+  id: string;
+  name: string;
+  kind: "network" | "wired";
+  status?: "checking" | "connected";
+  volume: number;
+  muted: boolean;
+  level: number;
+  bufferMs: number;
+  drops: number;
+};
+type Pending = { id: string; name: string };
+type Session = {
+  role: "idle" | "host" | "sender";
+  phase: string;
+  message: string | null;
+  invite: string | null;
+  output: string | null;
+  sources: Source[];
+  pending: Pending[];
+};
+type Devices = {
+  interfaces: { address: string; name: string }[];
+  inputs: { id: string; name: string; channels: number }[];
+};
+
+function element<T extends HTMLElement = HTMLElement>(id: string): T {
+  const found = document.getElementById(id);
+  if (!found) throw new Error(`Missing #${id}`);
+  return found as T;
+}
+
+function within<T extends Element = HTMLElement>(parent: Element, selector: string): T {
+  const found = parent.querySelector(selector);
+  if (!found) throw new Error(`Missing ${selector}`);
+  return found as T;
+}
+
+function writeText(target: HTMLElement, text: string) {
+  if (target.textContent !== text) target.textContent = text;
+}
+
+const audioTitle = element("audio-title");
+const mixerTitle = element("mixer-title");
+const hostMode = element<HTMLButtonElement>("host-mode");
+const sendMode = element<HTMLButtonElement>("send-mode");
+const hostForm = element<HTMLFormElement>("host-form");
+const sendForm = element<HTMLFormElement>("send-form");
+const hostNetwork = element<HTMLSelectElement>("host-network");
+const hostInterface = element<HTMLSelectElement>("host-interface");
+const hostHint = element("host-hint");
+const startHost = element<HTMLButtonElement>("start-host");
+const stop = element<HTMLButtonElement>("stop");
+const hostInvite = element<HTMLInputElement>("host-invite");
+const senderName = element<HTMLInputElement>("sender-name");
+const senderInvite = element<HTMLInputElement>("sender-invite");
+const wiredForm = element<HTMLFormElement>("wired-form");
+const wiredDevice = element<HTMLSelectElement>("wired-device");
+const wiredPair = element<HTMLSelectElement>("wired-pair");
+const wiredName = element<HTMLInputElement>("wired-name");
+const showWired = element<HTMLButtonElement>("show-wired");
+const addInput = element<HTMLButtonElement>("add-input");
+const notice = element("audio-notice");
+const noticeMessage = element("audio-message");
+const audioNav = element<HTMLButtonElement>("audio-nav");
+const settingsNav = element<HTMLButtonElement>("settings-nav");
+const sourceList = element("sources");
+const requestList = element("requests");
+const sourceTemplate = element<HTMLTemplateElement>("source-template");
+const requestTemplate = element<HTMLTemplateElement>("request-template");
+
+let devices: Devices = { interfaces: [], inputs: [] };
+let state: Session = {
+  role: "idle", phase: "idle", message: null, invite: null, output: null, sources: [], pending: [],
+};
+let noticeText: string | null = null;
+let noticeError = false;
+let dismissedBackendNotice: string | null = null;
+let busy = false;
+let sessionVersion = 0;
+
+type Volume = Pick<Source, "volume" | "muted">;
+type SourceRow = {
+  item: HTMLLIElement;
+  slider: HTMLInputElement;
+  meter: HTMLMeterElement;
+  mute: HTMLButtonElement;
+  volume: HTMLOutputElement;
+  name: HTMLElement;
+  description: HTMLElement;
+  icon: SVGUseElement;
+  remove: HTMLButtonElement;
+  active: boolean;
+  wanted: Volume | null;
+  sending: boolean;
+};
+const sourceRows = new Map<string, SourceRow>();
+const requestRows = new Map<string, HTMLLIElement>();
+
+function showNotice(message: string | null, isError = true) {
+  noticeText = message;
+  noticeError = isError;
+  renderNotice();
+}
+
+function renderNotice() {
+  const message = noticeText ?? (state.role !== "sender" && state.message !== dismissedBackendNotice ? state.message : null);
+  notice.hidden = !message;
+  notice.dataset.error = String(noticeText ? noticeError : state.role === "idle");
+  writeText(noticeMessage, message ?? "");
+}
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : typeof error === "string" ? error : "SpeakUp! encountered a problem.";
+}
+
+function navigate(page: "audio" | "settings") {
+  const audio = page === "audio";
+  element("audio-page").hidden = !audio;
+  element("settings-page").hidden = audio;
+  audioNav.toggleAttribute("aria-current", audio);
+  settingsNav.toggleAttribute("aria-current", !audio);
+  (audio ? audioNav : settingsNav).setAttribute("aria-current", "page");
+  (audio ? audioTitle : element("settings-title")).focus();
+}
+
+function setRole(role: "host" | "sender") {
+  const hosting = role === "host";
+  hostMode.setAttribute("aria-pressed", String(hosting));
+  sendMode.setAttribute("aria-pressed", String(!hosting));
+  hostForm.hidden = !hosting;
+  sendForm.hidden = hosting;
+  showNotice(null);
+}
+
+function resetSelect(select: HTMLSelectElement, options: HTMLOptionElement[], placeholder: string) {
+  const previous = select.value;
+  if (options.length === 0) options.push(new Option(placeholder, ""));
+  select.replaceChildren(...options);
+  if (options.some((option) => option.value === previous)) select.value = previous;
+}
+
+function renderInterfaces(preferLinkLocal = false) {
+  const wired = hostNetwork.value === "wired";
+  const direct = hostNetwork.value === "direct";
+  const networks = [...devices.interfaces];
+  if (direct) networks.sort((a, b) => Number(!a.address.startsWith("169.254.")) - Number(!b.address.startsWith("169.254.")));
+  const hadAddress = !!hostInterface.value;
+  resetSelect(hostInterface, networks.map(({ address, name }) => new Option(`${name} · ${address}`, address)), "No network addresses found");
+  const linkLocal = networks.find(({ address }) => address.startsWith("169.254."));
+  if (direct && linkLocal && (preferLinkLocal || !hadAddress)) hostInterface.value = linkLocal.address;
+  hostInterface.hidden = wired;
+  hostInterface.disabled = wired || networks.length === 0;
+  element("interface-label").hidden = wired;
+  element("refresh-network").hidden = wired;
+  startHost.disabled = !wired && !hostInterface.value;
+  const hint = wired
+    ? "Connect a stereo line input to this laptop, then add it as a source in the mixer."
+    : !networks.length
+      ? "Connect to Wi-Fi or Ethernet, then refresh the address list."
+      : direct
+        ? "Choose the Ethernet address, usually starting with 169.254 on a direct cable."
+        : "Connect the sending laptops to the same local network.";
+  writeText(hostHint, hint);
+}
+
+function renderPairs() {
+  const input = devices.inputs.find(({ id }) => id === wiredDevice.value);
+  const count = Math.min(128, Math.floor((input?.channels ?? 0) / 2));
+  resetSelect(wiredPair, Array.from({ length: count }, (_, index) => new Option(`${index * 2 + 1} and ${index * 2 + 2}`, String(index))), "No stereo channels");
+  wiredPair.disabled = !count;
+  addInput.disabled = !count || state.sources.length >= 4;
+}
+
+function renderInputs() {
+  const inputs = devices.inputs.filter(({ channels }) => channels >= 2);
+  const options = inputs.length
+    ? [new Option("Select a stereo input", ""), ...inputs.map(({ id, name }) => new Option(name, id))]
+    : [];
+  resetSelect(wiredDevice, options, "No stereo devices");
+  wiredDevice.disabled = inputs.length === 0;
+  element("wired-hint").hidden = !!inputs.length;
+  renderPairs();
+}
+
+async function refreshDevices() {
+  try {
+    devices = await invoke<Devices>("get_devices");
+    renderInterfaces();
+    renderInputs();
+  } catch (error) {
+    showNotice(errorMessage(error));
+  }
+}
+
+function showWiredForm(open: boolean, focus = false) {
+  wiredForm.hidden = !open;
+  showWired.setAttribute("aria-expanded", String(open));
+  if (open) {
+    if (focus) element("wired-title").focus();
+    void refreshDevices();
+  } else if (focus) {
+    showWired.focus();
+  }
+}
+
+async function changeSession(command: string, args?: Record<string, unknown>) {
+  if (busy) return false;
+  busy = true;
+  sessionVersion++;
+  audioTitle.focus();
+  element("audio-page").setAttribute("aria-busy", "true");
+  dismissedBackendNotice = state.message;
+  showNotice(null);
+  try {
+    await invoke(command, args);
+    await refreshState();
+    return true;
+  } catch (error) {
+    showNotice(errorMessage(error));
+    return false;
+  } finally {
+    busy = false;
+    element("audio-page").removeAttribute("aria-busy");
+  }
+}
+
+async function runAction(command: string, args?: Record<string, unknown>) {
+  dismissedBackendNotice = state.message;
+  showNotice(null);
+  try {
+    await invoke(command, args);
+    await refreshState();
+    return true;
+  } catch (error) {
+    showNotice(errorMessage(error));
+    return false;
+  }
+}
+
+function updateControls(row: SourceRow, value: Volume) {
+  const volume = Math.round(value.volume);
+  const muted = String(value.muted);
+  if (row.slider.value !== String(volume)) row.slider.value = String(volume);
+  if (row.slider.getAttribute("aria-valuetext") !== `${volume}%`) row.slider.setAttribute("aria-valuetext", `${volume}%`);
+  writeText(row.volume, `${volume}%`);
+  row.mute.setAttribute("aria-pressed", muted);
+}
+
+async function setVolume(id: string, row: SourceRow, value: Volume) {
+  row.wanted = value;
+  updateControls(row, value);
+  if (row.sending) return;
+  row.sending = true;
+  try {
+    while (row.active && row.wanted) {
+      const sent: Volume = row.wanted;
+      await invoke("set_source", { id, ...sent });
+      if (row.wanted === sent) {
+        await refreshState();
+        if (row.wanted === sent) row.wanted = null;
+      }
+    }
+  } catch (error) {
+    row.wanted = null;
+    if (row.active) showNotice(errorMessage(error));
+  } finally {
+    row.sending = false;
+    const current = state.sources.find((source) => source.id === id);
+    if (row.active && current) updateControls(row, current);
+  }
+}
+
+function makeSource(source: Source): SourceRow {
+  const item = sourceTemplate.content.firstElementChild!.cloneNode(true) as HTMLLIElement;
+  const row: SourceRow = {
+    item, slider: within(item, "input"), meter: within(item, "meter"), mute: within(item, ".source-mute"),
+    volume: within(item, "output"), name: within(item, "h3"), description: within(item, ".source-detail"),
+    icon: within(item, "use"), remove: within(item, ".source-remove"), active: true, wanted: null, sending: false,
+  };
+  row.slider.addEventListener("input", () => {
+    void setVolume(source.id, row, { volume: Number(row.slider.value), muted: row.mute.getAttribute("aria-pressed") === "true" });
+  });
+  row.mute.addEventListener("click", () => {
+    void setVolume(source.id, row, { volume: Number(row.slider.value), muted: row.mute.getAttribute("aria-pressed") !== "true" });
+  });
+  row.remove.addEventListener("click", () => {
+    if (row.remove.disabled) return;
+    row.remove.disabled = true;
+    void runAction("remove_source", { id: source.id }).finally(() => { row.remove.disabled = false; });
+  });
+  sourceList.append(item);
+  return row;
+}
+
+function renderSources() {
+  const present = new Set(state.sources.map(({ id }) => id));
+  for (const [id, row] of sourceRows) {
+    if (present.has(id)) continue;
+    if (row.item.contains(document.activeElement)) (state.role === "host" ? mixerTitle : audioTitle).focus();
+    row.active = false;
+    row.item.remove();
+    sourceRows.delete(id);
+  }
+
+  for (const source of state.sources) {
+    let row = sourceRows.get(source.id);
+    if (!row) {
+      row = makeSource(source);
+      sourceRows.set(source.id, row);
+    }
+    writeText(row.name, source.name);
+    const isNetwork = source.kind === "network";
+    row.icon.setAttribute("href", isNetwork ? "#link-icon" : "#cable-icon");
+    const detail = source.status === "checking"
+      ? isNetwork ? "Waiting for audio" : "Opening wired input"
+      : isNetwork ? `Connected · ${Math.round(source.bufferMs)} ms buffer` : "Wired input · Connected";
+    writeText(row.description, detail);
+    row.description.title = isNetwork ? `${source.drops} dropped audio packets` : "";
+    row.meter.value = Math.min(1, Math.max(0, source.level));
+    row.meter.setAttribute("aria-label", `${source.name} audio level`);
+    row.slider.setAttribute("aria-label", `${source.name} volume`);
+    row.remove.setAttribute("aria-label", `Disconnect ${source.name}`);
+    row.remove.title = `Disconnect ${source.name}`;
+    if (!row.wanted) updateControls(row, source);
+    row.mute.setAttribute("aria-label", `Mute ${source.name}`);
+  }
+  const count = state.sources.length;
+  element("sources-empty").hidden = count > 0;
+  writeText(element("source-count"), String(count));
+  showWired.disabled = count >= 4 && wiredForm.hidden;
+  addInput.disabled = !wiredPair.value || count >= 4;
+}
+
+function renderRequests() {
+  const present = new Set(state.pending.map(({ id }) => id));
+  for (const [id, item] of requestRows) {
+    if (present.has(id)) continue;
+    if (item.contains(document.activeElement)) (state.role === "host" ? mixerTitle : audioTitle).focus();
+    item.remove();
+    requestRows.delete(id);
+  }
+
+  for (const request of state.pending) {
+    if (requestRows.has(request.id)) continue;
+    const item = requestTemplate.content.firstElementChild!.cloneNode(true) as HTMLLIElement;
+    writeText(within(item, "strong"), request.name);
+    for (const [selector, allow] of [[".decline", false], [".allow", true]] as const) {
+      const button = within<HTMLButtonElement>(item, selector);
+      button.setAttribute("aria-label", `${allow ? "Allow" : "Decline"} ${request.name}`);
+      button.addEventListener("click", () => {
+        const buttons = item.querySelectorAll("button");
+        buttons.forEach((control) => { control.disabled = true; });
+        void runAction("decide_sender", { id: request.id, allow })
+          .finally(() => { buttons.forEach((control) => { control.disabled = false; }); });
+      });
+    }
+    requestList.append(item);
+    requestRows.set(request.id, item);
+  }
+  element("pending-panel").hidden = !state.pending.length;
+  element("rail-badge").hidden = !state.pending.length;
+  audioNav.setAttribute("aria-label", state.pending.length ? `Audio, ${state.pending.length} join requests` : "Audio");
+}
+
+const senderPhases: Record<string, [string, string]> = {
+  connecting: ["Connecting", "Connecting to the host."],
+  waiting: ["Waiting for approval", "Ask the host to allow your join request."],
+  checking: ["Checking audio", "Play a sound on this laptop to complete the audio check."],
+  streaming: ["Sending audio", "This laptop’s audio is playing through the host. Local playback is suppressed."],
+  stopping: ["Stopping", "Closing the connection and restoring local playback."],
+};
+
+function renderState(previousRole: Session["role"]) {
+  const { role, phase, message, invite, output } = state;
+  const hosting = role === "host";
+  const sending = role === "sender";
+  const active = hosting || sending;
+  const hostTitle = phase === "starting" ? "Starting host" : phase === "stopping" ? "Stopping" : "Hosting";
+  const title = hosting ? hostTitle : sending ? (senderPhases[phase]?.[0] ?? "Joining mixer") : "Idle";
+  const openPage = !element("audio-page").hidden;
+  const roleChange = role !== previousRole;
+  if (roleChange && openPage && element("audio-page").contains(document.activeElement)) audioTitle.focus();
+  element("idle-panel").hidden = active;
+  element("host-panel").hidden = !hosting;
+  element("sender-panel").hidden = !sending;
+  if (roleChange && !hosting) showWiredForm(false);
+  stop.hidden = !active;
+  stop.disabled = phase === "stopping";
+  element("role-pill").hidden = !active;
+  writeText(element("role-label"), title);
+  writeText(element("rail-status"), hosting ? "Hosting" : sending ? "Sending" : "Idle");
+  writeText(element("sender-title"), title);
+  writeText(element("sender-status"), message ?? senderPhases[phase]?.[1] ?? "Setting up the session.");
+  element("invite-panel").hidden = !invite;
+  if (hostInvite.value !== (invite ?? "")) hostInvite.value = invite ?? "";
+  writeText(element("output-name"), output ? `Output: ${output}` : "System default output");
+  renderRequests();
+  renderSources();
+  renderNotice();
+}
+
+let stateRequest = 0;
+let appliedRequest = 0;
+async function refreshState() {
+  const serial = ++stateRequest;
+  const version = sessionVersion;
+  try {
+    const current = await invoke<Session>("get_state");
+    if (version !== sessionVersion || serial < appliedRequest) return;
+    appliedRequest = serial;
+    const previousRole = state.role;
+    if (state.message !== current.message) dismissedBackendNotice = null;
+    state = current;
+    renderState(previousRole);
+  } catch (error) {
+    if (version === sessionVersion && serial >= appliedRequest) showNotice(errorMessage(error));
+  }
+}
+
+const theme = element<HTMLSelectElement>("theme");
+const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+
+function applyTheme() {
+  document.documentElement.dataset.theme = theme.value === "system" ? (systemDark.matches ? "dark" : "light") : theme.value;
+}
+
+try {
+  const saved = localStorage.getItem("theme");
+  if (saved === "light" || saved === "dark") theme.value = saved;
+} catch {
+  // The system theme works even if the webview does not allow local storage.
+}
+applyTheme();
+theme.addEventListener("change", () => {
+  applyTheme();
+  try { localStorage.setItem("theme", theme.value); } catch { /* Appearance still applies for this run. */ }
+});
+systemDark.addEventListener("change", applyTheme);
+
+audioNav.addEventListener("click", () => navigate("audio"));
+settingsNav.addEventListener("click", () => navigate("settings"));
+hostMode.addEventListener("click", () => setRole("host"));
+sendMode.addEventListener("click", () => setRole("sender"));
+hostNetwork.addEventListener("change", () => renderInterfaces(true));
+hostInterface.addEventListener("change", () => { startHost.disabled = !hostInterface.value; });
+element("refresh-network").addEventListener("click", () => void refreshDevices());
+element("refresh-inputs").addEventListener("click", () => void refreshDevices());
+wiredDevice.addEventListener("change", renderPairs);
+showWired.addEventListener("click", () => showWiredForm(wiredForm.hidden, true));
+element("dismiss-notice").addEventListener("click", () => {
+  dismissedBackendNotice = state.message;
+  showNotice(null);
+  audioTitle.focus();
+});
+
+hostForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (startHost.disabled) return;
+  const wired = hostNetwork.value === "wired";
+  void changeSession("start_host", { address: wired ? "" : hostInterface.value, direct: hostNetwork.value === "direct" })
+    .then((ok) => { if (ok && wired && state.role === "host") showWiredForm(true, true); });
+});
+sendForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const invite = senderInvite.value.trim();
+  const name = senderName.value.trim();
+  if (!invite || !name) {
+    showNotice("Enter your device name and the invite from the host.");
+    (!name ? senderName : senderInvite).focus();
+    return;
+  }
+  void changeSession("start_sender", { invite, name });
+});
+stop.addEventListener("click", () => void changeSession("stop_session"));
+wiredForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (addInput.disabled) return;
+  addInput.disabled = true;
+  const selected = devices.inputs.find(({ id }) => id === wiredDevice.value);
+  const name = wiredName.value.trim() || [...(selected?.name ?? "Wired input")].slice(0, 48).join("");
+  void runAction("add_input", { deviceId: wiredDevice.value, pair: Number(wiredPair.value), name })
+    .then((ok) => {
+      if (!ok) return;
+      wiredName.value = "";
+      showWiredForm(false);
+      (showWired.disabled ? mixerTitle : showWired).focus();
+    })
+    .finally(() => { addInput.disabled = !wiredPair.value || state.sources.length >= 4; });
+});
+element("copy-invite").addEventListener("click", async () => {
+  if (!hostInvite.value) return;
+  try {
+    await navigator.clipboard.writeText(hostInvite.value);
+    showNotice("Invite copied.", false);
+  } catch {
+    hostInvite.focus();
+    hostInvite.select();
+    showNotice("The invite is selected. Copy it with your usual keyboard shortcut.", false);
+  }
+});
+
+renderInterfaces();
+renderInputs();
+void refreshDevices();
+
+async function poll() {
+  if (!busy) await refreshState();
+  window.setTimeout(() => void poll(), state.role === "idle" ? 700 : 200);
+}
+void poll();

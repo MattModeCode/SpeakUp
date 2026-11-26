@@ -1,0 +1,859 @@
+use std::{
+    array,
+    net::Ipv4Addr,
+    sync::{
+        atomic::{AtomicU64, Ordering::Relaxed},
+        Arc, Mutex,
+    },
+    time::Duration,
+};
+
+use quinn::{Connection, Endpoint, Incoming};
+use serde::Serialize;
+use tauri::{Manager, State};
+use tokio::sync::{oneshot, Semaphore};
+use tokio_util::sync::CancellationToken;
+
+use crate::{
+    audio::{self, Packet, Slots, SourcePipe, SOURCES, WIRE_BYTES},
+    capture,
+    network::{self, Invite, Reply, Request},
+};
+
+const HANDSHAKES: usize = 12;
+const PENDING: usize = 8;
+const JOIN_TIMEOUT: Duration = Duration::from_secs(35);
+
+#[derive(Clone, Default)]
+struct App(Arc<AppInner>);
+
+#[derive(Default)]
+struct AppInner {
+    sequence: AtomicU64,
+    state: Mutex<AppState>,
+}
+
+#[derive(Default)]
+struct AppState {
+    active: Option<Active>,
+    message: Option<String>,
+}
+
+struct Active {
+    id: u64,
+    kind: Role,
+    phase: &'static str,
+    message: Option<String>,
+    stop: CancellationToken,
+}
+
+enum Role {
+    Host(Arc<Host>),
+    Sender,
+}
+
+struct Host {
+    state: Mutex<HostState>,
+    slots: Arc<Slots>,
+    direct: bool,
+}
+
+#[derive(Default)]
+struct HostState {
+    invite: Option<String>,
+    output: Option<String>,
+    sources: [Option<Source>; SOURCES],
+    pending: Vec<Pending>,
+}
+
+struct Pending {
+    id: u64,
+    name: String,
+    reply: oneshot::Sender<bool>,
+}
+
+struct Source {
+    id: u64,
+    name: String,
+    kind: &'static str,
+    pipe: Arc<SourcePipe>,
+    stop: CancellationToken,
+    wired: Option<(String, usize)>,
+}
+
+impl Drop for Source {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
+}
+
+impl App {
+    fn next_id(&self) -> u64 {
+        self.0.sequence.fetch_add(1, Relaxed) + 1
+    }
+
+    fn start(&self, kind: Role, phase: &'static str) -> Result<(u64, CancellationToken), String> {
+        let mut state = self.0.state.lock().unwrap();
+        if state.active.is_some() {
+            return Err("Stop the current audio session first.".into());
+        }
+        let id = self.next_id();
+        let stop = CancellationToken::new();
+        state.message = None;
+        state.active = Some(Active {
+            id,
+            kind,
+            phase,
+            stop: stop.clone(),
+            message: None,
+        });
+        Ok((id, stop))
+    }
+
+    fn update(&self, id: u64, phase: Option<&'static str>, message: Option<String>) {
+        let mut state = self.0.state.lock().unwrap();
+        if let Some(active) = state
+            .active
+            .as_mut()
+            .filter(|active| active.id == id && !active.stop.is_cancelled())
+        {
+            if let Some(phase) = phase {
+                active.phase = phase;
+            }
+            active.message = message;
+        }
+    }
+
+    fn finish(&self, id: u64, error: Option<String>) {
+        let mut state = self.0.state.lock().unwrap();
+        if state.active.as_ref().is_some_and(|active| active.id == id) {
+            if let Some(active) = state.active.take() {
+                active.stop.cancel();
+            }
+            state.message = error;
+        }
+    }
+
+    fn stop(&self) {
+        if let Some(active) = self.0.state.lock().unwrap().active.as_mut() {
+            active.phase = "stopping";
+            active.message = None;
+            active.stop.cancel();
+        }
+    }
+
+    fn host(&self) -> Result<(u64, Arc<Host>, CancellationToken), String> {
+        let state = self.0.state.lock().unwrap();
+        match &state.active {
+            Some(Active {
+                id,
+                kind: Role::Host(host),
+                phase: "hosting",
+                stop,
+                ..
+            }) if !stop.is_cancelled() => Ok((*id, host.clone(), stop.clone())),
+            _ => Err("Start hosting audio first.".into()),
+        }
+    }
+}
+
+impl Host {
+    fn new(direct: bool) -> Self {
+        Self {
+            state: Mutex::new(HostState::default()),
+            slots: Arc::new(array::from_fn(|_| Default::default())),
+            direct,
+        }
+    }
+
+    fn add(&self, source: Source) -> Result<(), String> {
+        let mut state = self.state.lock().unwrap();
+        if source.stop.is_cancelled() {
+            return Err("This audio session has ended.".into());
+        }
+        if source.wired.as_ref().is_some_and(|candidate| {
+            state
+                .sources
+                .iter()
+                .flatten()
+                .any(|other| other.wired.as_ref() == Some(candidate))
+        }) {
+            return Err("That stereo input is already in the mixer.".into());
+        }
+        let i = state
+            .sources
+            .iter()
+            .position(Option::is_none)
+            .ok_or_else(|| "The mixer is full. Disconnect a source and try again.".to_owned())?;
+        self.slots[i].store(Some(source.pipe.clone()));
+        state.sources[i] = Some(source);
+        Ok(())
+    }
+
+    fn remove(&self, id: u64) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if let Some(i) = state
+            .sources
+            .iter()
+            .position(|source| source.as_ref().is_some_and(|source| source.id == id))
+        {
+            self.slots[i].store(None);
+            state.sources[i].take();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn request(&self, pending: Pending) -> Result<(), String> {
+        let mut state = self.state.lock().unwrap();
+        if state.sources.iter().all(Option::is_some) || state.pending.len() >= PENDING {
+            return Err(
+                "The speaker laptop is busy. Try again after a source is disconnected.".into(),
+            );
+        }
+        state.pending.push(pending);
+        Ok(())
+    }
+
+    fn take_request(&self, id: u64) -> Option<Pending> {
+        let mut state = self.state.lock().unwrap();
+        let i = state.pending.iter().position(|pending| pending.id == id)?;
+        Some(state.pending.remove(i))
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Snapshot {
+    role: &'static str,
+    phase: &'static str,
+    message: Option<String>,
+    invite: Option<String>,
+    output: Option<String>,
+    sources: Vec<SourceView>,
+    pending: Vec<PendingView>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SourceView {
+    id: String,
+    name: String,
+    kind: &'static str,
+    status: &'static str,
+    volume: u32,
+    muted: bool,
+    level: f32,
+    buffer_ms: u32,
+    drops: u32,
+}
+
+#[derive(Serialize)]
+struct PendingView {
+    id: String,
+    name: String,
+}
+
+#[tauri::command]
+fn get_state(app: State<'_, App>) -> Snapshot {
+    let state = app.0.state.lock().unwrap();
+    let mut view = Snapshot {
+        role: "idle",
+        phase: "idle",
+        message: state.message.clone(),
+        invite: None,
+        output: None,
+        sources: Vec::new(),
+        pending: Vec::new(),
+    };
+    if let Some(active) = &state.active {
+        view.phase = active.phase;
+        view.message.clone_from(&active.message);
+        match &active.kind {
+            Role::Sender => view.role = "sender",
+            Role::Host(host) => {
+                view.role = "host";
+                let host = host.state.lock().unwrap();
+                view.invite.clone_from(&host.invite);
+                view.output.clone_from(&host.output);
+                view.sources
+                    .extend(host.sources.iter().flatten().map(|source| SourceView {
+                        id: source.id.to_string(),
+                        name: source.name.clone(),
+                        kind: source.kind,
+                        status: if source.pipe.active.load(Relaxed) {
+                            "connected"
+                        } else {
+                            "checking"
+                        },
+                        volume: source.pipe.volume.load(Relaxed),
+                        muted: source.pipe.muted.load(Relaxed),
+                        level: f32::from_bits(source.pipe.level.load(Relaxed)),
+                        buffer_ms: source.pipe.buffer_ms.load(Relaxed),
+                        drops: source.pipe.drops.load(Relaxed),
+                    }));
+                view.pending
+                    .extend(host.pending.iter().map(|pending| PendingView {
+                        id: pending.id.to_string(),
+                        name: pending.name.clone(),
+                    }));
+            }
+        }
+    }
+    view
+}
+
+#[derive(Serialize)]
+struct Devices {
+    interfaces: Vec<network::Interface>,
+    inputs: Vec<audio::Input>,
+}
+
+#[tauri::command]
+async fn get_devices() -> Result<Devices, String> {
+    tokio::task::spawn_blocking(|| Devices {
+        interfaces: network::interfaces(),
+        inputs: audio::inputs().unwrap_or_default(),
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn start_host(app: State<'_, App>, address: String, direct: bool) -> Result<(), String> {
+    let address = if address.is_empty() {
+        None
+    } else {
+        Some(
+            address
+                .parse::<Ipv4Addr>()
+                .map_err(|_| "Select a valid local network interface.")?,
+        )
+    };
+    let app = app.inner().clone();
+    let host = Arc::new(Host::new(direct));
+    let (id, stop) = app.start(Role::Host(host.clone()), "starting")?;
+    tauri::async_runtime::spawn(async move {
+        let result = run_host(app.clone(), id, host, address, stop).await;
+        app.finish(id, result.err());
+    });
+    Ok(())
+}
+
+async fn run_host(
+    app: App,
+    id: u64,
+    host: Arc<Host>,
+    address: Option<Ipv4Addr>,
+    stop: CancellationToken,
+) -> Result<(), String> {
+    let report_app = app.clone();
+    let report_host = host.clone();
+    audio::start_output(host.slots.clone(), stop.clone(), move |output, error| {
+        report_host.state.lock().unwrap().output = output;
+        report_app.update(id, None, error);
+    })
+    .await?;
+    if stop.is_cancelled() {
+        return Ok(());
+    }
+    let Some(address) = address else {
+        app.update(id, Some("hosting"), None);
+        stop.cancelled().await;
+        return Ok(());
+    };
+    let (endpoint, invite) = network::host(address)?;
+    host.state.lock().unwrap().invite = Some(invite.encode());
+    app.update(id, Some("hosting"), None);
+    accept_senders(app, host, stop, endpoint, address, invite.token).await;
+    Ok(())
+}
+
+async fn accept_senders(
+    app: App,
+    host: Arc<Host>,
+    stop: CancellationToken,
+    endpoint: Endpoint,
+    address: Ipv4Addr,
+    token: [u8; 32],
+) {
+    let available = Arc::new(Semaphore::new(HANDSHAKES));
+    loop {
+        let attempt = tokio::select! {
+            _ = stop.cancelled() => break,
+            attempt = endpoint.accept() => match attempt { Some(attempt) => attempt, None => break },
+        };
+        if !network::is_local_peer(address, attempt.remote_address()) {
+            attempt.refuse();
+            continue;
+        }
+        let Ok(permit) = available.clone().try_acquire_owned() else {
+            attempt.refuse();
+            continue;
+        };
+        let host = host.clone();
+        let stop = stop.child_token();
+        let id = app.next_id();
+        tokio::spawn(async move {
+            let _permit = permit;
+            receive_sender(host, stop, attempt, token, id).await;
+        });
+    }
+    endpoint.close(0u8.into(), b"Host stopped");
+}
+
+async fn receive_sender(
+    host: Arc<Host>,
+    stop: CancellationToken,
+    incoming: Incoming,
+    token: [u8; 32],
+    id: u64,
+) {
+    let handshake = async {
+        let conn = incoming.await.map_err(|e| e.to_string())?;
+        let (send, mut recv) = conn.accept_bi().await.map_err(|e| e.to_string())?;
+        let request = network::read::<Request>(&mut recv).await?;
+        Ok::<_, String>((conn, send, request))
+    };
+    let (conn, mut send, request) = tokio::select! {
+        _ = stop.cancelled() => return,
+        result = tokio::time::timeout(Duration::from_secs(5), handshake) => match result {
+            Ok(Ok(value)) => value,
+            _ => return,
+        }
+    };
+    let invalid_token = request
+        .token
+        .iter()
+        .zip(token)
+        .fold(0, |difference, (a, b)| difference | (a ^ b))
+        != 0;
+    if invalid_token || !network::valid_name(&request.name) {
+        reject(&mut send, "That invite or device name is invalid.".into()).await;
+        return;
+    }
+    let (reply, decision) = oneshot::channel();
+    let name = request.name.trim().to_owned();
+    if let Err(error) = host.request(Pending {
+        id,
+        name: name.clone(),
+        reply,
+    }) {
+        reject(&mut send, error).await;
+        return;
+    }
+    let approved = async {
+        network::write(&mut send, &Reply::Waiting).await?;
+        match tokio::time::timeout(JOIN_TIMEOUT, decision).await {
+            Ok(Ok(true)) => Ok(()),
+            Ok(_) => Err("The speaker laptop declined the request.".to_owned()),
+            Err(_) => {
+                Err("The request timed out. Ask the host to approve a new request.".to_owned())
+            }
+        }
+    };
+    let result = tokio::select! {
+        _ = stop.cancelled() => Err("The speaker laptop stopped hosting.".into()),
+        _ = conn.closed() => Err("The sender disconnected.".into()),
+        result = approved => result,
+    };
+    host.take_request(id);
+    let pipe = Arc::new(SourcePipe::new(id, host.direct));
+    let result = result.and_then(|_| {
+        host.add(Source {
+            id,
+            name,
+            kind: "network",
+            pipe: pipe.clone(),
+            stop: stop.clone(),
+            wired: None,
+        })
+    });
+    if let Err(error) = result {
+        reject(&mut send, error).await;
+        return;
+    }
+    if network::write(&mut send, &Reply::Accepted).await.is_ok() {
+        receive_audio(&conn, &stop, &pipe).await;
+    }
+    conn.close(0u8.into(), b"Source removed");
+    host.remove(id);
+}
+
+async fn reject(send: &mut quinn::SendStream, error: String) {
+    if network::write(send, &Reply::Rejected(error)).await.is_ok() && send.finish().is_ok() {
+        let _ = tokio::time::timeout(Duration::from_secs(1), send.stopped()).await;
+    }
+}
+
+async fn receive_audio(conn: &Connection, stop: &CancellationToken, pipe: &SourcePipe) {
+    loop {
+        tokio::select! {
+            _ = stop.cancelled() => break,
+            attempt = conn.read_datagram() => match attempt {
+                Ok(bytes) => {
+                    if let Some(packet) = Packet::decode(&bytes) { pipe.push(packet); }
+                }
+                Err(_) => break,
+            }
+        }
+    }
+}
+
+#[tauri::command]
+fn start_sender(app: State<'_, App>, invite: String, name: String) -> Result<(), String> {
+    let invite = Invite::parse(&invite)?;
+    let name = name.trim().to_owned();
+    if !network::valid_name(&name) {
+        return Err("Enter a device name of up to 48 characters.".into());
+    }
+    let app = app.inner().clone();
+    let (id, stop) = app.start(Role::Sender, "connecting")?;
+    tauri::async_runtime::spawn(async move {
+        let result = run_sender(app.clone(), id, stop, invite, name).await;
+        app.finish(id, result.err());
+    });
+    Ok(())
+}
+
+async fn run_sender(
+    app: App,
+    id: u64,
+    stop: CancellationToken,
+    invite: Invite,
+    name: String,
+) -> Result<(), String> {
+    let paired = async {
+        let (endpoint, conn) = network::connect(&invite).await?;
+        let (mut send, mut recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
+        network::write(
+            &mut send,
+            &Request {
+                token: invite.token,
+                name,
+            },
+        )
+        .await?;
+        let mut waiting = false;
+        loop {
+            match network::read::<Reply>(&mut recv).await? {
+                Reply::Waiting if !waiting => {
+                    waiting = true;
+                    app.update(id, Some("waiting"), None);
+                }
+                Reply::Accepted if waiting => break,
+                Reply::Rejected(error) => return Err(error),
+                _ => return Err("The speaker laptop sent an invalid pairing response.".into()),
+            }
+        }
+        Ok::<_, String>((endpoint, conn))
+    };
+    let (_endpoint, conn) = tokio::select! {
+        _ = stop.cancelled() => return Ok(()),
+        result = tokio::time::timeout(JOIN_TIMEOUT + Duration::from_secs(10), paired) => {
+            result.map_err(|_| "The speaker laptop did not approve the request in time.".to_owned())??
+        }
+    };
+    if conn
+        .max_datagram_size()
+        .is_none_or(|size| size < WIRE_BYTES)
+    {
+        return Err("This link cannot carry real-time audio packets.".into());
+    }
+    if stop.is_cancelled() {
+        return Ok(());
+    }
+    app.update(id, Some("checking"), None);
+    let report_app = app.clone();
+    let capture_stop = stop.child_token();
+    let mut capture = capture::start(capture_stop.clone(), move |status| {
+        if status == "ready" {
+            report_app.update(id, Some("streaming"), None);
+        } else {
+            report_app.update(id, Some("checking"), Some(status.to_owned()));
+        }
+    })?;
+    let mut interval = tokio::time::interval(Duration::from_millis(2));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let result = loop {
+        tokio::select! {
+            biased;
+            _ = stop.cancelled() => break Ok(()),
+            result = &mut capture.ended => {
+                conn.close(0u8.into(), b"Sender stopped");
+                return result.unwrap_or_else(|_| Err("The audio capture worker stopped unexpectedly.".into()));
+            }
+            _ = conn.closed() => break Err("The speaker laptop disconnected.".into()),
+            _ = interval.tick() => {
+                for _ in 0..capture.packets.capacity() {
+                    let Some(packet) = capture.packets.pop() else { break; };
+                    if let Err(error) = conn.send_datagram(bytes::Bytes::copy_from_slice(&packet.encode())) {
+                        if !matches!(error, quinn::SendDatagramError::ConnectionLost(_)) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    };
+    capture_stop.cancel();
+    conn.close(0u8.into(), b"Sender stopped");
+    let cleanup = capture
+        .ended
+        .await
+        .unwrap_or_else(|_| Err("The audio capture worker stopped unexpectedly.".into()));
+    cleanup.and(result)
+}
+
+#[tauri::command]
+fn stop_session(app: State<'_, App>) -> Result<(), String> {
+    app.stop();
+    Ok(())
+}
+
+fn source_id(id: &str) -> Result<u64, String> {
+    id.parse()
+        .map_err(|_| "That source is no longer available.".into())
+}
+
+#[tauri::command]
+fn decide_sender(app: State<'_, App>, id: String, allow: bool) -> Result<(), String> {
+    let (_, host, _) = app.host()?;
+    let request = host
+        .take_request(source_id(&id)?)
+        .ok_or_else(|| "That sender request has ended.".to_owned())?;
+    request
+        .reply
+        .send(allow)
+        .map_err(|_| "The sender has disconnected.".to_owned())
+}
+
+#[tauri::command]
+fn set_source(app: State<'_, App>, id: String, volume: u32, muted: bool) -> Result<(), String> {
+    let (_, host, _) = app.host()?;
+    let id = source_id(&id)?;
+    let state = host.state.lock().unwrap();
+    let source = state
+        .sources
+        .iter()
+        .flatten()
+        .find(|source| source.id == id)
+        .ok_or_else(|| "That source is no longer connected.".to_owned())?;
+    source.pipe.volume.store(volume.min(100), Relaxed);
+    source.pipe.muted.store(muted, Relaxed);
+    Ok(())
+}
+
+#[tauri::command]
+fn remove_source(app: State<'_, App>, id: String) -> Result<(), String> {
+    let (_, host, _) = app.host()?;
+    host.remove(source_id(&id)?);
+    Ok(())
+}
+
+#[tauri::command]
+async fn add_input(
+    app: State<'_, App>,
+    device_id: String,
+    pair: usize,
+    name: String,
+) -> Result<(), String> {
+    if !network::valid_name(&name) {
+        return Err("Enter an input name of up to 48 characters.".into());
+    }
+    let app = app.inner().clone();
+    let (session, host, parent) = app.host()?;
+    let id = app.next_id();
+    let stop = parent.child_token();
+    let pipe = Arc::new(SourcePipe::new(id, true));
+    host.add(Source {
+        id,
+        name: name.trim().into(),
+        kind: "wired",
+        pipe: pipe.clone(),
+        stop: stop.clone(),
+        wired: Some((device_id.clone(), pair)),
+    })?;
+    match audio::open_wired(device_id, pair, pipe, stop).await {
+        Ok(ended) => {
+            tokio::spawn(async move {
+                if let Ok(error) = ended.await {
+                    if host.remove(id) {
+                        app.update(session, None, Some(error));
+                    }
+                }
+            });
+            Ok(())
+        }
+        Err(error) => {
+            host.remove(id);
+            Err(error)
+        }
+    }
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .manage(App::default())
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            get_devices,
+            start_host,
+            start_sender,
+            stop_session,
+            decide_sender,
+            set_source,
+            remove_source,
+            add_input
+        ])
+        .build(tauri::generate_context!())
+        .expect("could not build SpeakUp!")
+        .run(|handle, event| {
+            if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
+                handle.state::<App>().stop();
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mixer_limit_and_duplicate_stereo_inputs_are_enforced() {
+        let host = Host::new(true);
+        let source = |id, pair| Source {
+            id,
+            name: format!("Source {id}"),
+            kind: "wired",
+            pipe: Arc::new(SourcePipe::new(id, true)),
+            stop: CancellationToken::new(),
+            wired: Some(("interface".into(), pair)),
+        };
+        for id in 1..=4 {
+            host.add(source(id, id as usize)).unwrap();
+        }
+        assert!(host.add(source(5, 5)).is_err());
+        assert!(host.remove(4));
+        assert!(host.add(source(5, 1)).is_err());
+        host.add(source(5, 5)).unwrap();
+        assert!(!host.remove(4));
+    }
+
+    #[tokio::test]
+    async fn a_waiting_sender_gets_no_mixer_slot_until_approved() {
+        use std::net::SocketAddrV4;
+
+        let (endpoint, invite) =
+            network::make_host(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let host = Arc::new(Host::new(true));
+        let host_worker = host.clone();
+        let token = invite.token;
+        let server = tokio::spawn(async move {
+            for id in 1..=2 {
+                let attempt = endpoint.accept().await.unwrap();
+                receive_sender(
+                    host_worker.clone(),
+                    CancellationToken::new(),
+                    attempt,
+                    token,
+                    id,
+                )
+                .await;
+            }
+        });
+        let (_client, conn) = network::connect_from(&invite, Ipv4Addr::LOCALHOST)
+            .await
+            .unwrap();
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        network::write(
+            &mut send,
+            &Request {
+                token: invite.token,
+                name: "Laptop".into(),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            network::read::<Reply>(&mut recv).await.unwrap(),
+            Reply::Waiting
+        ));
+        assert!(host
+            .state
+            .lock()
+            .unwrap()
+            .sources
+            .iter()
+            .all(Option::is_none));
+        host.take_request(1).unwrap().reply.send(false).unwrap();
+        assert!(matches!(
+            network::read::<Reply>(&mut recv).await.unwrap(),
+            Reply::Rejected(_)
+        ));
+        assert!(host
+            .state
+            .lock()
+            .unwrap()
+            .sources
+            .iter()
+            .all(Option::is_none));
+
+        let (_client, conn) = network::connect_from(&invite, Ipv4Addr::LOCALHOST)
+            .await
+            .unwrap();
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        network::write(
+            &mut send,
+            &Request {
+                token: invite.token,
+                name: "Laptop".into(),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            network::read::<Reply>(&mut recv).await.unwrap(),
+            Reply::Waiting
+        ));
+        assert!(host
+            .state
+            .lock()
+            .unwrap()
+            .sources
+            .iter()
+            .all(Option::is_none));
+        host.take_request(2).unwrap().reply.send(true).unwrap();
+        assert!(matches!(
+            network::read::<Reply>(&mut recv).await.unwrap(),
+            Reply::Accepted
+        ));
+        assert!(host
+            .state
+            .lock()
+            .unwrap()
+            .sources
+            .iter()
+            .flatten()
+            .any(|source| source.id == 2));
+        assert!(host.remove(2));
+        assert!(tokio::time::timeout(Duration::from_secs(2), conn.closed())
+            .await
+            .is_ok());
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn cancelled_session_does_not_publish_stale_status() {
+        let app = App::default();
+        let (current, stop) = app.start(Role::Sender, "connecting").unwrap();
+        app.stop();
+        assert!(stop.is_cancelled());
+        app.update(current, Some("streaming"), Some("Unexpected update".into()));
+        let state = app.0.state.lock().unwrap();
+        let active = state.active.as_ref().unwrap();
+        assert_eq!(active.phase, "stopping");
+        assert!(active.message.is_none());
+    }
+}

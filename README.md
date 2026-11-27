@@ -45,7 +45,7 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 npm run tauri -- dev
 ```
 
-To include the virtual microphone in a local installer, build its package first. On macOS run `bash src-tauri/native/mac-microphone/package.sh`. On Windows use a Visual Studio 2022 x64 developer shell with the matching Windows SDK and WDK, then run `./src-tauri/native/windows-mic/build.ps1 -OutputDirectory src-tauri/resources/windows-mic`. The desktop CI workflow runs these steps before bundling.
+To include the virtual microphone in a local installer, build its package first. On macOS run `bash src-tauri/native/mac-microphone/package.sh`. On Windows use a Visual Studio 2026 x64 developer shell with the WDK component and NuGet, then run `./src-tauri/native/windows-mic/build.ps1 -OutputDirectory src-tauri/resources/windows-mic`. The desktop CI workflow runs these steps before bundling.
 
 Build installers on the corresponding platform with `npm run tauri -- build --bundles dmg -- --locked` on macOS or `npm run tauri -- build --bundles nsis -- --locked` on Windows. Desktop CI stages unsigned installer artifacts for testing. The hardware qualification record tracks readiness for distribution.
 

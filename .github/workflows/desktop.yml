@@ -25,8 +25,8 @@ jobs:
             artifact: macos-intel
             bundle: dmg
             extension: dmg
-          # The driver kit needs Visual Studio 2022, which windows-2025 no longer has.
-          - runner: windows-2022
+          # The driver kit pinned in build.ps1 needs this image's Visual Studio 2026.
+          - runner: windows-2025
             artifact: windows-x64
             bundle: nsis
             extension: exe
@@ -50,8 +50,8 @@ jobs:
         shell: pwsh
         run: |
           $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
-          $vs = & $vswhere -latest -products '*' -version '[17.0,18.0)' -property installationPath
-          if (!$vs) { throw 'Visual Studio 2022 is required to build with WDK 26100' }
+          $vs = & $vswhere -latest -products '*' -version '[18.0,19.0)' -property installationPath
+          if (!$vs) { throw 'Visual Studio 2026 is required to build with WDK 28000' }
           & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           ./src-tauri/native/windows-mic/build.ps1 -OutputDirectory src-tauri/resources/windows-mic -TestSign
       - run: npm run tauri -- build --bundles ${{ matrix.bundle }} -- --locked

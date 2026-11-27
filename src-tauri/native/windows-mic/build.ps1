@@ -65,9 +65,9 @@ try {
     Run nuget @('restore', 'packages.config', '-PackagesDirectory', 'packages', '-NonInteractive',
                 '-Source', 'https://api.nuget.org/v3/index.json')
     $driver = 'audio/sysvad/TabletAudioSample'
+    # Leave TargetPlatformVersion alone: it must match the WDK pinned in packages.config.
     $properties = @('/nologo', '/m', '/verbosity:minimal', '/p:Platform=x64',
-                    '/p:Configuration=Release', '/p:SignMode=Off', '/p:IntDir=build\',
-                    '/p:TargetPlatformVersion=10.0.22000.0')
+                    '/p:Configuration=Release', '/p:SignMode=Off', '/p:IntDir=build\')
     Run msbuild (@('audio/sysvad/EndpointsCommon/EndpointsCommon.vcxproj') + $properties)
     # link.exe reads extra options from LINK. The map shows where code landed.
     $map = Join-Path $work 'SpeakUpMic.map'

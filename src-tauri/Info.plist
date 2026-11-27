@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>SpeakUp! captures this Mac’s system audio when you choose to send it to a speaker laptop.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>SpeakUp! uses the line input you select to mix a wired laptop into the speaker output.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>SpeakUp! connects to approved computers on your local network to share audio.</string>
+</dict>
+</plist>

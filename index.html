@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en-CA" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>SpeakUp!</title>
+</head>
+<body>
+  <svg aria-hidden="true" class="svg-definitions" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="mixer-icon" viewBox="0 0 24 24"><path d="M5 3v6m0 4v8M12 3v10m0 4v4M19 3v2m0 4v12M3 9h4m3 8h4m3-12h4"/></symbol>
+    <symbol id="settings-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="7"/></symbol>
+    <symbol id="link-icon" viewBox="0 0 24 24"><path d="m10 13 4-4m-5 7-2 2a3.5 3.5 0 0 1-5-5l4-4a3.5 3.5 0 0 1 5 0m2-1 2-2a3.5 3.5 0 0 1 5 5l-4 4a3.5 3.5 0 0 1-5 0"/></symbol>
+    <symbol id="plus-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="close-icon" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="speaker-icon" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM17 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/></symbol>
+    <symbol id="cable-icon" viewBox="0 0 24 24"><path d="M8 3v5m8-5v5M6 8h12v2a6 6 0 0 1-12 0V8zm6 8v5"/></symbol>
+  </svg>
+  <div class="app">
+    <a class="skip-link ink-button" href="#main">Skip to content</a>
+    <aside class="rail" aria-label="SpeakUp!">
+      <div class="rail-logo" aria-hidden="true"><svg viewBox="0 0 36 36"><rect class="logo-tile" width="36" height="36" rx="10"/><path class="logo-wave" d="M9 15v6m4.5-10v14M18 8v20m4.5-16v12m4.5-9v6"/></svg></div>
+      <nav class="rail-nav" aria-label="Main navigation">
+        <button id="audio-nav" type="button" aria-controls="audio-page" aria-current="page"><svg aria-hidden="true"><use href="#mixer-icon"/></svg>Audio<span id="rail-badge" class="rail-badge" hidden></span></button>
+        <button id="settings-nav" type="button" aria-controls="settings-page"><svg aria-hidden="true"><use href="#settings-icon"/></svg>Settings</button>
+      </nav>
+      <span id="rail-status" class="rail-sync">Idle</span>
+    </aside>
+    <main id="main" class="main" tabindex="-1">
+      <section id="audio-page" class="page" aria-labelledby="audio-title">
+        <header class="page-head">
+          <h1 id="audio-title" class="headline" tabindex="-1">Audio</h1>
+          <div class="head-tools">
+            <span id="role-pill" class="pill" hidden><span class="pill-dot"></span><span id="role-label"></span></span>
+            <button id="stop" type="button" class="chip-button" hidden>Stop session</button>
+          </div>
+        </header>
+        <div id="audio-notice" class="inline-notice" hidden><p id="audio-message" role="status"></p><button id="dismiss-notice" type="button" class="icon-button" aria-label="Dismiss message"><svg aria-hidden="true"><use href="#close-icon"/></svg></button></div>
+        <div id="idle-panel">
+          <div class="mode-bar" role="group" aria-label="Audio role">
+            <button id="host-mode" type="button" class="chip-button" aria-pressed="true" aria-controls="host-form">Host audio</button>
+            <button id="send-mode" type="button" class="chip-button" aria-pressed="false" aria-controls="send-form">Send audio</button>
+          </div>
+          <form id="host-form" class="group setup-group" aria-labelledby="host-title">
+            <h2 id="host-title">Start a mixer</h2>
+            <p class="muted">Use this laptop and its connected speakers to play incoming audio.</p>
+            <div class="field-grid">
+              <label for="host-network">Connection</label>
+              <select id="host-network"><option value="network">Shared Wi-Fi or LAN</option><option value="direct">Direct Ethernet</option><option value="wired">Wired inputs only</option></select>
+              <label for="host-interface" id="interface-label">Network interface</label>
+              <select id="host-interface" aria-describedby="host-hint invite-addresses"></select>
+            </div>
+            <p id="host-hint" class="muted body-small"></p>
+            <p id="invite-addresses" class="muted body-small" hidden></p>
+            <details id="network-options" class="network-options">
+              <summary>Advanced network settings</summary>
+              <label class="routed-choice"><input id="host-routed" type="checkbox" aria-describedby="routed-hint"> Allow routed connections</label>
+              <p id="routed-hint" class="muted body-small">For trusted networks that route traffic between the laptops, such as a private VPN. Every sender still needs your approval.</p>
+            </details>
+            <div class="form-actions"><button class="ink-button" id="start-host" type="submit">Start hosting</button><button class="text-button" id="refresh-network" type="button">Refresh network</button></div>
+          </form>
+          <form id="send-form" class="group setup-group" aria-labelledby="send-title" hidden>
+            <h2 id="send-title">Join a mixer</h2>
+            <p class="muted">Play this laptop’s audio through the host. This laptop stays silent while sharing.</p>
+            <div class="field-grid">
+              <label for="sender-name">Device name</label><input id="sender-name" required maxlength="48" autocomplete="off" placeholder="e.g. Office laptop">
+              <label for="sender-invite">Host invite</label><input id="sender-invite" required type="text" maxlength="512" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste the invite from the host">
+            </div>
+            <div class="form-actions"><button class="ink-button" type="submit">Request to join</button></div>
+          </form>
+        </div>
+        <div id="host-panel" class="panel-stack" hidden>
+          <section id="invite-panel" class="group invite-group" aria-labelledby="invite-title" hidden>
+            <div class="panel-heading"><svg aria-hidden="true"><use href="#link-icon"/></svg><h2 id="invite-title">Session invite</h2></div>
+            <p class="muted body-small">Share this invite privately with the sending laptop, then approve its join request.</p>
+            <div class="inline-fields"><input id="host-invite" type="text" readonly aria-label="Session invite" spellcheck="false"><button id="copy-invite" class="chip-button" type="button">Copy invite</button></div>
+          </section>
+          <section class="group requests-group" id="pending-panel" aria-labelledby="pending-title" hidden>
+            <h2 id="pending-title">Join requests</h2>
+            <ul id="requests" class="clean-list"></ul>
+          </section>
+          <section aria-labelledby="mixer-title">
+            <header class="mixer-heading">
+              <div class="panel-heading"><h2 id="mixer-title" class="section" tabindex="-1">Mixer</h2><span id="source-count" class="count" title="Active sources">0</span></div>
+              <button id="show-wired" type="button" class="chip-button small" aria-expanded="false" aria-controls="wired-form"><svg aria-hidden="true"><use href="#plus-icon"/></svg>Add wired input</button>
+            </header>
+            <form id="wired-form" class="group wired-group" aria-labelledby="wired-title" hidden>
+              <h2 id="wired-title" tabindex="-1">Wired input</h2>
+              <p class="muted body-small">Connect a USB stereo line input to this laptop. On the sending laptop, select the wired audio output.</p>
+              <div class="field-grid">
+                <label for="wired-device">Input device</label><select id="wired-device" required></select>
+                <label for="wired-pair">Stereo channels</label><select id="wired-pair" required></select>
+                <label for="wired-name">Mixer label</label><input id="wired-name" placeholder="Use device name" maxlength="48" autocomplete="off">
+              </div>
+              <p id="wired-hint" class="muted body-small" hidden>No stereo inputs found. Connect an interface, then refresh.</p>
+              <div class="form-actions"><button id="add-input" class="ink-button" type="submit">Add input</button><button id="refresh-inputs" class="text-button" type="button">Refresh inputs</button></div>
+            </form>
+            <p id="sources-empty" class="empty source-empty">No audio sources connected.</p>
+            <ul id="sources" class="stack clean-list"></ul>
+            <p class="output-line"><svg aria-hidden="true"><use href="#speaker-icon"/></svg><span id="output-name">System default output</span></p>
+          </section>
+        </div>
+        <section id="sender-panel" class="group setup-group" aria-labelledby="sender-title" hidden>
+          <h2 id="sender-title">Sending audio</h2>
+          <p id="sender-status" class="muted" role="status"></p>
+        </section>
+      </section>
+      <section id="settings-page" class="page settings-page" aria-labelledby="settings-title" hidden>
+        <header class="page-head"><h1 id="settings-title" class="headline" tabindex="-1">Settings</h1></header>
+        <div class="settings">
+          <section class="group" aria-labelledby="appearance-title">
+            <h2 id="appearance-title">Appearance</h2>
+            <div class="field-grid"><label for="theme">Theme</label><select id="theme" class="quiet-select"><option value="system">Use system setting</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
+          </section>
+          <section class="group" aria-labelledby="connection-title">
+            <h2 id="connection-title">Connection help</h2>
+            <details><summary>Shared Wi-Fi or LAN</summary><p>Connect both laptops to the same local network. An invite can use IPv4 or IPv6. If pairing times out, allow SpeakUp! in the system firewall on your trusted network. Guest networks and some hotspots block connections between laptops.</p></details>
+            <details><summary>Direct Ethernet</summary><p>Connect the laptops with Ethernet and choose the Ethernet interface on the host. Without a router, wait for a local address starting with 169.254 or fe80, then refresh the network list.</p></details>
+            <details><summary>Routed networks</summary><p>If a trusted network routes traffic between the laptops, open Advanced network settings on the host and enable Allow routed connections. Choose the interface the sender can reach. The host still approves each join request. Both laptops need an updated SpeakUp! for routed or IPv6 invites.</p></details>
+            <details><summary>Wired inputs only</summary><p>Connect the sender’s wired audio output to a class-compliant USB stereo line input on the host. Choose Wired inputs only on the host, then add the input and channel pair in the mixer.</p></details>
+            <details><summary>System audio permission</summary><p>If macOS blocks sharing, check Screen &amp; System Audio Recording in Privacy &amp; Security. Allow audio input access if macOS requests it for your USB interface.</p></details>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+  <template id="source-template">
+    <li class="ticket audio-source">
+      <div class="source-heading"><svg class="source-symbol" aria-hidden="true"><use/></svg><div class="source-identity"><h3 class="title"></h3><p class="source-detail body-small"></p></div></div>
+      <div class="source-signal">
+        <meter min="0" max="1" value="0"></meter>
+      </div>
+      <div class="source-volume">
+        <input type="range" min="0" max="100" step="1" value="100">
+        <output aria-hidden="true">100%</output>
+      </div>
+      <div class="source-actions">
+        <button type="button" class="chip-button small source-mute" aria-pressed="false">Mute</button>
+        <button type="button" class="icon-button source-remove"><svg aria-hidden="true"><use href="#close-icon"/></svg></button>
+      </div>
+    </li>
+  </template>
+  <template id="request-template">
+    <li class="request-row"><strong></strong><div class="form-actions"><button type="button" class="chip-button small decline">Decline</button><button type="button" class="ink-button small allow">Allow</button></div></li>
+  </template>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,102 @@
+/* McMaster Sync: generated from tokens.json */
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --ground: #efeee5;
+  --surface: #ffffff;
+  --sunken: #e7e6dc;
+  --edge: #e2e1d8;
+  --edge-strong: #cfcec3;
+  --ink: #1c1c1c;
+  --ink-soft: #3a3a37;
+  --muted: #5f5e57;
+  --on-ink: #f7f6f0;
+  --focus: var(--ink);
+  --due-grey-bg: #e6e5dc;
+  --due-grey-fg: #33332f;
+  --due-yellow-bg: #f5de6e;
+  --due-yellow-fg: #3a2f00;
+  --due-orange-bg: #f2a257;
+  --due-orange-fg: #3a1c00;
+  --due-red-bg: #d93a3f;
+  --due-red-fg: #ffffff;
+  --overdue-ticket: #fadcd9;
+  --overdue-edge: #eba9a3;
+  --overdue-pill-bg: #1c1c1c;
+  --overdue-pill-fg: #ffffff;
+  --overdue-fg: #5a1512;
+  --src-avenue: #5e8f6b;
+  --src-childsmath: #3f6fc4;
+  --src-loncapa: #7c5ccb;
+  --src-ai: #b8613d;
+  --src-manual: #8c8b84;
+  --src-echo: #2f8c8c;
+  --alert-bg: #1c1c1c;
+  --alert-fg: #f7f6f0;
+  --error: #a3221e;
+  --shadow: 0 1px 2px rgba(28, 28, 28, 0.07);
+  --lift: 0 8px 24px -10px rgba(28, 28, 28, 0.35);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --ground: #0f0f10;
+  --surface: #161617;
+  --sunken: #1d1d1f;
+  --edge: #262628;
+  --edge-strong: #36363a;
+  --ink: #edede8;
+  --ink-soft: #d2d2cc;
+  --muted: #a2a19a;
+  --on-ink: #111112;
+  --focus: var(--ink);
+  --due-grey-bg: #2a2a2d;
+  --due-grey-fg: #dadad4;
+  --due-yellow-bg: #d4af37;
+  --due-yellow-fg: #1f1800;
+  --due-orange-bg: #e07b32;
+  --due-orange-fg: #1f0d00;
+  --due-red-bg: #c7343a;
+  --due-red-fg: #ffffff;
+  --overdue-ticket: #2c1515;
+  --overdue-edge: #5a2626;
+  --overdue-pill-bg: #0f0f10;
+  --overdue-pill-fg: #ffc9c4;
+  --overdue-fg: #ffc9c4;
+  --src-avenue: #86b893;
+  --src-childsmath: #7ea4ee;
+  --src-loncapa: #a88df0;
+  --src-ai: #e18d66;
+  --src-manual: #8f8e88;
+  --src-echo: #5cc2c2;
+  --alert-bg: #f2f1ec;
+  --alert-fg: #141415;
+  --error: #ff9b94;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --lift: 0 10px 28px -10px rgba(0, 0, 0, 0.9);
+}
+
+:root {
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 12px;
+  --space-lg: 16px;
+  --column-gap: 18px;
+  --page-y: 22px;
+  --page-x: 28px;
+  --rail: 76px;
+  --radius: 12px;
+  --radius-control: 8px;
+  --radius-field: 9px;
+  --radius-tile: 10px;
+  --radius-pill: 999px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+
+.headline { font-family: var(--font-sans); font-size: 22px; font-weight: 650; letter-spacing: -0.02em; }
+.title { font-family: var(--font-sans); font-size: 14.5px; line-height: 1.3; font-weight: 600; letter-spacing: -0.005em; }
+.section { font-family: var(--font-sans); font-size: 13px; font-weight: 650; }
+.body { font-family: var(--font-sans); font-size: 14px; line-height: 1.45; font-weight: 400; }
+.body-small { font-family: var(--font-sans); font-size: 13px; font-weight: 400; }
+.label { font-family: var(--font-sans); font-size: 12px; font-weight: 550; }
+.nav { font-family: var(--font-sans); font-size: 11px; font-weight: 500; }

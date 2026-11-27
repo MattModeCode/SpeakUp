@@ -342,6 +342,8 @@ pub struct Input {
 }
 
 const MICROPHONE_NAME: &str = "SpeakUp Microphone";
+#[cfg(any(not(target_os = "macos"), test))]
+const MICROPHONE_FEED_NAME: &str = "SpeakUp Microphone Feed";
 #[cfg(target_os = "macos")]
 const MICROPHONE_UID: &str = "com.mattmodecode.speakup.microphone";
 
@@ -354,9 +356,33 @@ fn is_virtual_microphone(device: &cpal::Device) -> bool {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let name = device_name(device);
-        name == MICROPHONE_NAME || name.ends_with("(SpeakUp Microphone)")
+        is_windows_endpoint(device, MICROPHONE_NAME)
     }
+}
+
+// The adapter name from SpeakUpMic.inx. The driver has one render and one capture
+// endpoint, so within one direction it identifies them if Windows keeps a generic name.
+#[cfg(any(not(target_os = "macos"), test))]
+const DRIVER_ADAPTER_NAME: &str = "SpeakUp Audio";
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn is_speakup_endpoint<'a>(names: impl IntoIterator<Item = &'a str>, target: &str) -> bool {
+    let suffix = format!("({target})");
+    names
+        .into_iter()
+        .any(|name| name == target || name == DRIVER_ADAPTER_NAME || name.ends_with(&suffix))
+}
+
+// cpal reports the short endpoint name first and keeps the other Windows names aside.
+#[cfg(not(target_os = "macos"))]
+fn is_windows_endpoint(device: &cpal::Device, target: &str) -> bool {
+    device.description().is_ok_and(|description| {
+        let names = [Some(description.name()), description.driver()]
+            .into_iter()
+            .flatten()
+            .chain(description.extended().iter().map(String::as_str));
+        is_speakup_endpoint(names, target)
+    })
 }
 
 pub fn microphones() -> Result<Vec<Input>, String> {
@@ -569,8 +595,7 @@ fn is_microphone_feed(device: &cpal::Device) -> bool {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let name = device_name(device);
-        name == "SpeakUp Microphone Feed" || name.ends_with("(SpeakUp Microphone Feed)")
+        is_windows_endpoint(device, MICROPHONE_FEED_NAME)
     }
 }
 
@@ -768,6 +793,23 @@ fn output_stream<T: SizedSample + FromSample<f32>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_windows_virtual_endpoints_under_any_name_windows_reports() {
+        const FEED: &str = MICROPHONE_FEED_NAME;
+        assert!(is_speakup_endpoint([FEED], FEED));
+        assert!(is_speakup_endpoint(
+            ["Speakers", "Speakers (SpeakUp Microphone Feed)"],
+            FEED
+        ));
+        assert!(is_speakup_endpoint(["Speakers", "SpeakUp Audio"], FEED));
+        assert!(!is_speakup_endpoint([MICROPHONE_NAME], FEED));
+        assert!(!is_speakup_endpoint([FEED], MICROPHONE_NAME));
+        assert!(!is_speakup_endpoint(
+            ["Speakers", "Realtek Audio", "Speakers (Realtek Audio)"],
+            FEED
+        ));
+    }
 
     #[test]
     fn limiter_prevents_clipping_without_changing_stereo_balance() {

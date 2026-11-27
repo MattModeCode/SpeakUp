@@ -16,6 +16,40 @@ On the Mac, open **Microphones** and choose **Set up microphone input**. Complet
 
 Only the laptop receiving microphone audio needs the virtual device. Once installed, the device stays available and supplies silence when no audio arrives. The receiving laptop can mute and adjust each connected mic. If a physical mic is unplugged, refresh devices, choose another mic and request the route again. When the physical microphone picks up sound from nearby speakers, use headphones or move the mic farther away.
 
+### Receive a microphone on Windows (test driver)
+
+The Windows virtual microphone is test-signed. Standard Windows 11 does not load it. Using it means turning on Windows test mode, which weakens the laptop's protection against untrusted drivers. Only do this on a laptop where you accept that risk, and turn it off when you finish testing. Some anti-cheat and protected-media software does not run in test mode. A build for everyday use needs Microsoft driver signing, which this project does not have yet. Sharing a Windows microphone to another laptop needs none of these steps.
+
+The driver has not been run on physical hardware. A faulty driver can crash Windows, so save your work first.
+
+1. Save your BitLocker or device encryption recovery key somewhere off the laptop. Changing firmware settings can make Windows ask for it.
+2. If BitLocker is on, run `Suspend-BitLocker -MountPoint C: -RebootCount 2` in an administrator PowerShell. Without the BitLocker command, pause or check device encryption in Windows Settings.
+3. Turn Secure Boot off in the laptop's firmware settings.
+4. In an administrator PowerShell, run `bcdedit /set testsigning on`, then restart. The desktop shows a test mode watermark.
+5. Install SpeakUp. In an administrator PowerShell, trust the build's test certificate:
+
+   ```powershell
+   $cer = "$env:LOCALAPPDATA\SpeakUp!\windows-mic\SpeakUpTest.cer"
+   Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root
+   Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPublisher
+   ```
+
+   Each build creates its own certificate and discards the private key, so a new build needs this step again.
+6. In SpeakUp, open **Microphones**, choose **Set up microphone input**, approve the Windows prompt and read the result message. Choose **Refresh devices**.
+7. In the Windows calling or recording app, select **SpeakUp Microphone** as the input.
+
+To undo everything, run these in an administrator PowerShell before uninstalling SpeakUp:
+
+```powershell
+$cer = "$env:LOCALAPPDATA\SpeakUp!\windows-mic\SpeakUpTest.cer"
+$thumbprint = (New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $cer).Thumbprint
+Start-Process "$env:LOCALAPPDATA\SpeakUp!\windows-mic\SpeakUpMicSetup.exe" -ArgumentList remove -Wait
+Remove-Item "Cert:\LocalMachine\Root\$thumbprint", "Cert:\LocalMachine\TrustedPublisher\$thumbprint"
+bcdedit /set testsigning off
+```
+
+Then turn Secure Boot back on in the firmware settings, restart, and confirm that BitLocker protection is on again.
+
 ### Share speakers with an older version
 
 Older senders can use the host invite as before when the invite format is compatible. To join an older host from an updated laptop, expand **Older host** and enable **Send system audio on approval**. Microphone routing requires updated copies of SpeakUp on both laptops.
@@ -45,7 +79,7 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 npm run tauri -- dev
 ```
 
-To include the virtual microphone in a local installer, build its package first. On macOS run `bash src-tauri/native/mac-microphone/package.sh`. On Windows use a Visual Studio 2026 x64 developer shell with the WDK component and NuGet, then run `./src-tauri/native/windows-mic/build.ps1 -OutputDirectory src-tauri/resources/windows-mic`. The desktop CI workflow runs these steps before bundling.
+To include the virtual microphone in a local installer, build its package first. On macOS run `bash src-tauri/native/mac-microphone/package.sh`. On Windows use a Visual Studio 2026 x64 developer shell with the WDK component and NuGet, then run `./src-tauri/native/windows-mic/build.ps1 -OutputDirectory src-tauri/resources/windows-mic -TestSign`. The desktop CI workflow runs these steps before bundling.
 
 Build installers on the corresponding platform with `npm run tauri -- build --bundles dmg -- --locked` on macOS or `npm run tauri -- build --bundles nsis -- --locked` on Windows. Desktop CI stages unsigned installer artifacts for testing. The hardware qualification record tracks readiness for distribution.
 

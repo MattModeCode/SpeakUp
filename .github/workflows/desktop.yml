@@ -54,6 +54,13 @@ jobs:
           if (!$vs) { throw 'Visual Studio 2026 is required to build with WDK 28000' }
           & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           ./src-tauri/native/windows-mic/build.ps1 -OutputDirectory src-tauri/resources/windows-mic -TestSign
+      - name: Keep the driver package for inspection
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: speakup-windows-mic-driver
+          path: src-tauri/resources/windows-mic/
+          if-no-files-found: error
       - run: npm run tauri -- build --bundles ${{ matrix.bundle }} -- --locked
       - uses: actions/upload-artifact@v7
         with:

@@ -61,6 +61,35 @@ DWORD removeDevice(HDEVINFO devices, SP_DEVINFO_DATA& device)
     return rebootDevice ? ERROR_SUCCESS_REBOOT_REQUIRED : ERROR_SUCCESS;
 }
 
+// The app launches setup without waiting for it, so setup reports its own result.
+void report(bool installing, DWORD result)
+{
+    const bool reboot = result == ERROR_SUCCESS_REBOOT_REQUIRED;
+    const bool succeeded = result == ERROR_SUCCESS || reboot;
+    std::wstring text;
+    if (!succeeded) {
+        wchar_t code[16]{};
+        swprintf_s(code, L"0x%08lX", result);
+        text = std::wstring(installing ? L"Microphone setup failed" : L"Microphone removal failed") +
+               L" (Windows error " + code + L").";
+        if (installing) {
+            text += L"\n\nThis driver is test-signed. It needs Windows test mode and the SpeakUp "
+                    L"test certificate. See the release notes.";
+        }
+    } else if (installing) {
+        text = L"SpeakUp Microphone setup finished.";
+        text += reboot ? L"\n\nRestart Windows to finish."
+                       : L"\n\nChoose Refresh devices in SpeakUp. If the microphone does not appear, "
+                         L"check SpeakUp Audio in Device Manager. Code 52 means Windows rejected "
+                         L"the signature.";
+    } else {
+        text = L"SpeakUp Microphone was removed.";
+        if (reboot) text += L"\n\nRestart Windows to finish.";
+    }
+    MessageBoxW(nullptr, text.c_str(), L"SpeakUp Microphone",
+                MB_OK | MB_SETFOREGROUND | (succeeded ? MB_ICONINFORMATION : MB_ICONERROR));
+}
+
 int wmain(int argc, wchar_t* argv[])
 {
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -78,5 +107,6 @@ int wmain(int argc, wchar_t* argv[])
         ? install(devices, device, fs::path(module).parent_path() / L"SpeakUpMic.inf")
         : removeDevice(devices, device);
     SetupDiDestroyDeviceInfoList(devices);
+    report(action == L"install", result);
     return static_cast<int>(result);
 }

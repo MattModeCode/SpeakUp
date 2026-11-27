@@ -2,6 +2,12 @@
 // Windows' shared audio engine multiplexes application clients on each pin.
 #pragma once
 
+// These methods raise IRQL with a spinlock, and pageable code calls clear().
+// Keep them out of line in non-paged code, or a page fault can bugcheck Windows.
+// build.ps1 checks their placement in the linker map.
+#pragma code_seg(push)
+#pragma code_seg()
+
 struct MicrophoneFeed {
     static constexpr ULONG Capacity = 960; // At most 20 ms of audio.
     KSPIN_LOCK lock;
@@ -9,7 +15,7 @@ struct MicrophoneFeed {
     ULONG head;
     ULONG available;
 
-    void clear()
+    __declspec(noinline) void clear()
     {
         KIRQL irql;
         KeAcquireSpinLock(&lock, &irql);
@@ -18,7 +24,7 @@ struct MicrophoneFeed {
         KeReleaseSpinLock(&lock, irql);
     }
 
-    void write(const SHORT* stereo, ULONG frames)
+    __declspec(noinline) void write(const SHORT* stereo, ULONG frames)
     {
         if (frames > Capacity) {
             stereo += (frames - Capacity) * 2;
@@ -34,7 +40,7 @@ struct MicrophoneFeed {
         KeReleaseSpinLock(&lock, irql);
     }
 
-    void read(SHORT* mono, ULONG frames)
+    __declspec(noinline) void read(SHORT* mono, ULONG frames)
     {
         KIRQL irql;
         KeAcquireSpinLock(&lock, &irql);
@@ -49,3 +55,5 @@ struct MicrophoneFeed {
         RtlZeroMemory(mono + count, (frames - count) * sizeof(SHORT));
     }
 };
+
+#pragma code_seg(pop)

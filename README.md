@@ -37,7 +37,7 @@ The driver has not been run on physical hardware. A faulty driver can crash Wind
    Before trusting it, compare `(New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $cer).Thumbprint` with the thumbprint in the release notes.
 
    Each build creates its own certificate and discards the private key, so a new build needs this step again.
-6. In SpeakUp, open **Microphones**, choose **Set up microphone input**, approve the Windows prompt and read the result message. Choose **Refresh devices**.
+6. In SpeakUp, start hosting or join the other laptop's session, so the setup button appears. Open **Microphones**, choose **Set up microphone input**, approve the Windows prompt and read the result message. Choose **Refresh devices**.
 7. In the Windows calling or recording app, select **SpeakUp Microphone** as the input.
 
 To undo everything, run these in an administrator PowerShell before uninstalling SpeakUp:

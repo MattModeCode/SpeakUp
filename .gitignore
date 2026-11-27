@@ -3,3 +3,7 @@
 /src-tauri/target/
 /src-tauri/gen/
 .DS_Store
+/src-tauri/resources/macos-mic/*
+!/src-tauri/resources/macos-mic/.gitkeep
+/src-tauri/resources/windows-mic/*
+!/src-tauri/resources/windows-mic/.gitkeep

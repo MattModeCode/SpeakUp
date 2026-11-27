@@ -23,6 +23,9 @@ use crate::{
     network::{self, Invite, Reply, Request},
 };
 
+mod routes;
+use routes::{Direction, Media, PeerView, RouteView, Router};
+
 const HANDSHAKES: usize = 12;
 const PENDING: usize = 8;
 const JOIN_TIMEOUT: Duration = Duration::from_secs(35);
@@ -53,12 +56,17 @@ struct Active {
 enum Role {
     Host(Arc<Host>),
     Sender,
+    Peer(Arc<Host>),
 }
 
 struct Host {
     state: Mutex<HostState>,
     slots: Arc<Slots>,
     direct: bool,
+    router: Router,
+    name: String,
+    speaker_worker: tokio::sync::Mutex<bool>,
+    lifetime: CancellationToken,
 }
 
 #[derive(Default)]
@@ -72,6 +80,7 @@ struct HostState {
 struct Pending {
     id: u64,
     name: String,
+    pairing: bool,
     reply: oneshot::Sender<bool>,
 }
 
@@ -166,10 +175,45 @@ impl Host {
             state: Mutex::new(HostState::default()),
             slots: Arc::new(array::from_fn(|_| Default::default())),
             direct,
+            router: Router::default(),
+            name: std::env::var("COMPUTERNAME")
+                .or_else(|_| std::env::var("HOSTNAME"))
+                .ok()
+                .filter(|n| network::valid_name(n))
+                .unwrap_or_else(|| "Host computer".into()),
+            speaker_worker: Default::default(),
+            lifetime: CancellationToken::new(),
         }
     }
 
+    async fn ensure_speakers(self: &Arc<Self>) -> Result<(), String> {
+        let mut running = self.speaker_worker.lock().await;
+        if !*running {
+            let host = Arc::downgrade(self);
+            audio::start_output(
+                self.slots.clone(),
+                self.lifetime.clone(),
+                move |output, error| {
+                    if let Some(host) = host.upgrade() {
+                        host.state.lock().unwrap().output = output;
+                        if let Some(error) = error {
+                            host.router.message(error);
+                        }
+                    }
+                },
+            )
+            .await?;
+            *running = true;
+        }
+        Ok(())
+    }
+
     fn add(&self, source: Source) -> Result<(), String> {
+        let _reservation = if source.kind == "route" {
+            None
+        } else {
+            Some(self.router.reserve_legacy_speaker()?)
+        };
         let mut state = self.state.lock().unwrap();
         if source.stop.is_cancelled() {
             return Err("This audio session has ended.".into());
@@ -210,7 +254,9 @@ impl Host {
 
     fn request(&self, pending: Pending) -> Result<(), String> {
         let mut state = self.state.lock().unwrap();
-        if state.sources.iter().all(Option::is_some) || state.pending.len() >= PENDING {
+        if (!pending.pairing && state.sources.iter().all(Option::is_some))
+            || state.pending.len() >= PENDING
+        {
             return Err(
                 "The speaker laptop is busy. Try again after a source is disconnected.".into(),
             );
@@ -236,6 +282,8 @@ struct Snapshot {
     output: Option<String>,
     sources: Vec<SourceView>,
     pending: Vec<PendingView>,
+    peers: Vec<PeerView>,
+    routes: Vec<RouteView>,
 }
 
 #[derive(Serialize)]
@@ -254,6 +302,7 @@ struct SourceView {
 
 #[derive(Serialize)]
 struct PendingView {
+    pairing: bool,
     id: String,
     name: String,
 }
@@ -269,36 +318,49 @@ fn get_state(app: State<'_, App>) -> Snapshot {
         output: None,
         sources: Vec::new(),
         pending: Vec::new(),
+        peers: Vec::new(),
+        routes: Vec::new(),
     };
     if let Some(active) = &state.active {
         view.phase = active.phase;
         view.message.clone_from(&active.message);
         match &active.kind {
             Role::Sender => view.role = "sender",
-            Role::Host(host) => {
-                view.role = "host";
+            Role::Host(host) | Role::Peer(host) => {
+                view.role = if matches!(active.kind, Role::Host(_)) {
+                    "host"
+                } else {
+                    "peer"
+                };
+                host.router.snapshot(&mut view);
                 let host = host.state.lock().unwrap();
                 view.invite.clone_from(&host.invite);
                 view.output.clone_from(&host.output);
-                view.sources
-                    .extend(host.sources.iter().flatten().map(|source| SourceView {
-                        id: source.id.to_string(),
-                        name: source.name.clone(),
-                        kind: source.kind,
-                        status: if source.pipe.active.load(Relaxed) {
-                            "connected"
-                        } else {
-                            "checking"
-                        },
-                        volume: source.pipe.volume.load(Relaxed),
-                        muted: source.pipe.muted.load(Relaxed),
-                        level: f32::from_bits(source.pipe.level.load(Relaxed)),
-                        buffer_ms: source.pipe.buffer_ms.load(Relaxed),
-                        drops: source.pipe.drops.load(Relaxed),
-                    }));
+                view.sources.extend(
+                    host.sources
+                        .iter()
+                        .flatten()
+                        .filter(|s| s.kind != "route")
+                        .map(|source| SourceView {
+                            id: source.id.to_string(),
+                            name: source.name.clone(),
+                            kind: source.kind,
+                            status: if source.pipe.active.load(Relaxed) {
+                                "connected"
+                            } else {
+                                "checking"
+                            },
+                            volume: source.pipe.volume.load(Relaxed),
+                            muted: source.pipe.muted.load(Relaxed),
+                            level: f32::from_bits(source.pipe.level.load(Relaxed)),
+                            buffer_ms: source.pipe.buffer_ms.load(Relaxed),
+                            drops: source.pipe.drops.load(Relaxed),
+                        }),
+                );
                 view.pending
                     .extend(host.pending.iter().map(|pending| PendingView {
                         id: pending.id.to_string(),
+                        pairing: pending.pairing,
                         name: pending.name.clone(),
                     }));
             }
@@ -308,7 +370,10 @@ fn get_state(app: State<'_, App>) -> Snapshot {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Devices {
+    microphones: Vec<audio::Input>,
+    microphone_ready: bool,
     interfaces: Vec<network::Interface>,
     inputs: Vec<audio::Input>,
 }
@@ -316,6 +381,8 @@ struct Devices {
 #[tauri::command]
 async fn get_devices() -> Result<Devices, String> {
     tokio::task::spawn_blocking(|| Devices {
+        microphones: audio::microphones().unwrap_or_default(),
+        microphone_ready: audio::microphone_ready(),
         interfaces: network::interfaces(),
         inputs: audio::inputs().unwrap_or_default(),
     })
@@ -329,9 +396,17 @@ fn start_host(
     address: String,
     direct: bool,
     routed: bool,
+    name: Option<String>,
 ) -> Result<(), String> {
     let app = app.inner().clone();
-    let host = Arc::new(Host::new(direct));
+    let mut host = Host::new(direct);
+    if let Some(name) = name {
+        if !network::valid_name(&name) {
+            return Err("Enter a host name of up to 48 characters.".into());
+        }
+        host.name = name.trim().into();
+    }
+    let host = Arc::new(host);
     let (id, stop) = app.start(Role::Host(host.clone()), "starting")?;
     tauri::async_runtime::spawn(async move {
         let result = run_host(app.clone(), id, host, address, routed, stop).await;
@@ -348,13 +423,10 @@ async fn run_host(
     routed: bool,
     stop: CancellationToken,
 ) -> Result<(), String> {
-    let report_app = app.clone();
-    let report_host = host.clone();
-    audio::start_output(host.slots.clone(), stop.clone(), move |output, error| {
-        report_host.state.lock().unwrap().output = output;
-        report_app.update(id, None, error);
-    })
-    .await?;
+    let _lifetime = host.lifetime.clone().drop_guard();
+    if address.is_empty() {
+        host.ensure_speakers().await?;
+    }
     if stop.is_cancelled() {
         return Ok(());
     }
@@ -450,9 +522,9 @@ async fn receive_sender(
         let conn = incoming.await.map_err(|e| e.to_string())?;
         let (send, mut recv) = conn.accept_bi().await.map_err(|e| e.to_string())?;
         let request = network::read::<Request>(&mut recv).await?;
-        Ok::<_, String>((conn, send, request))
+        Ok::<_, String>((conn, send, recv, request))
     };
-    let (conn, mut send, request) = tokio::select! {
+    let (conn, mut send, recv, request) = tokio::select! {
         _ = stop.cancelled() => return,
         result = tokio::time::timeout(Duration::from_secs(5), handshake) => match result {
             Ok(Ok(value)) => value,
@@ -481,11 +553,17 @@ async fn receive_sender(
         .await;
         return;
     }
+    if request.routing.is_some_and(|version| version != 1) {
+        reject(&mut send, "Update SpeakUp to pair these versions.".into()).await;
+        return;
+    }
+    let pairing = request.routing.is_some();
     let (reply, decision) = oneshot::channel();
     let name = request.name.trim().to_owned();
     if let Err(error) = host.request(Pending {
         id,
         name: name.clone(),
+        pairing,
         reply,
     }) {
         reject(&mut send, error).await;
@@ -507,16 +585,31 @@ async fn receive_sender(
         result = approved => result,
     };
     host.take_request(id);
+    if let Err(error) = result {
+        reject(&mut send, error).await;
+        return;
+    }
+    if pairing {
+        if network::write(&mut send, &Reply::Paired(host.name.clone()))
+            .await
+            .is_ok()
+        {
+            let _ = routes::serve(host, id, name, conn, send, recv, stop, true).await;
+        }
+        return;
+    }
+    if let Err(error) = host.ensure_speakers().await {
+        reject(&mut send, error).await;
+        return;
+    }
     let pipe = Arc::new(SourcePipe::new(id, host.direct));
-    let result = result.and_then(|_| {
-        host.add(Source {
-            id,
-            name,
-            kind: "network",
-            pipe: pipe.clone(),
-            stop: stop.clone(),
-            wired: None,
-        })
+    let result = host.add(Source {
+        id,
+        name,
+        kind: "network",
+        pipe: pipe.clone(),
+        stop: stop.clone(),
+        wired: None,
     });
     if let Err(error) = result {
         reject(&mut send, error).await;
@@ -578,6 +671,7 @@ async fn run_sender(
         network::write(
             &mut send,
             &Request {
+                routing: None,
                 token: invite.token,
                 name,
             },
@@ -655,6 +749,112 @@ async fn run_sender(
 }
 
 #[tauri::command]
+fn start_pair(app: State<'_, App>, invite: String, name: String) -> Result<(), String> {
+    let invite = Invite::parse(&invite)?;
+    let name = name.trim().to_string();
+    if !network::valid_name(&name) {
+        return Err("Enter a device name of up to 48 characters.".into());
+    }
+    let app = app.inner().clone();
+    let host = Arc::new(Host::new(false));
+    let (id, stop) = app.start(Role::Peer(host.clone()), "connecting")?;
+    tauri::async_runtime::spawn(async move {
+        let _lifetime = host.lifetime.clone().drop_guard();
+        let handshake = async {
+            let (endpoint, conn) = network::connect(&invite).await?;
+            let (mut send, mut recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
+            network::write(
+                &mut send,
+                &Request {
+                    routing: Some(1),
+                    token: invite.token,
+                    name,
+                },
+            )
+            .await?;
+            let first = network::read::<Reply>(&mut recv).await?;
+            if let Reply::Rejected(error) = first {
+                return Err(error);
+            }
+            if !matches!(first, Reply::Waiting) {
+                return Err("The pairing response was invalid.".into());
+            }
+            app.update(id, Some("waiting"), None);
+            match network::read::<Reply>(&mut recv).await? {
+                Reply::Paired(name) if network::valid_name(&name) => Ok((endpoint, conn, send, recv, name)),
+                Reply::Rejected(error) => Err(error),
+                _ => Err("Update SpeakUp on the host for microphone and speaker routes, or use legacy speaker sharing.".into()),
+            }
+        };
+        let result = tokio::select! {
+            _ = stop.cancelled() => Ok(()),
+            result = tokio::time::timeout(JOIN_TIMEOUT + Duration::from_secs(10), handshake) => match result {
+                Ok(Ok((_endpoint, conn, send, recv, name))) => {
+                    app.update(id, Some("paired"), None);
+                    routes::serve(host, id, name, conn, send, recv, stop.clone(), false).await
+                }
+                Ok(Err(error)) => Err(error),
+                Err(_) => Err("Pairing timed out. Try the invite again.".into()),
+            },
+        };
+        app.finish(id, result.err());
+    });
+    Ok(())
+}
+
+impl App {
+    fn routing(&self) -> Result<Arc<Host>, String> {
+        let state = self.0.state.lock().unwrap();
+        match &state.active {
+            Some(Active {
+                kind: Role::Host(host) | Role::Peer(host),
+                stop,
+                ..
+            }) if !stop.is_cancelled() => Ok(host.clone()),
+            _ => Err("Pair two devices first.".into()),
+        }
+    }
+}
+
+#[tauri::command]
+fn request_route(
+    app: State<'_, App>,
+    peer_id: String,
+    kind: Media,
+    direction: Direction,
+    device_id: Option<String>,
+) -> Result<(), String> {
+    routes::request(
+        app.routing()?,
+        source_id(&peer_id)?,
+        kind,
+        direction,
+        device_id,
+    )
+}
+
+#[tauri::command]
+fn decide_route(
+    app: State<'_, App>,
+    id: String,
+    allow: bool,
+    device_id: Option<String>,
+) -> Result<(), String> {
+    routes::decide(app.routing()?, source_id(&id)?, allow, device_id)
+}
+
+#[tauri::command]
+fn stop_route(app: State<'_, App>, id: String) -> Result<(), String> {
+    routes::stop(&app.routing()?, source_id(&id)?, None);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_route(app: State<'_, App>, id: String, volume: u32, muted: bool) -> Result<(), String> {
+    app.routing()?.router.set(source_id(&id)?, volume, muted)
+}
+
+#[tauri::command]
 fn stop_session(app: State<'_, App>) -> Result<(), String> {
     app.stop();
     Ok(())
@@ -712,6 +912,7 @@ async fn add_input(
     }
     let app = app.inner().clone();
     let (session, host, parent) = app.host()?;
+    host.ensure_speakers().await?;
     let id = app.next_id();
     let stop = parent.child_token();
     let pipe = Arc::new(SourcePipe::new(id, true));
@@ -753,7 +954,13 @@ pub fn run() {
             decide_sender,
             set_source,
             remove_source,
-            add_input
+            add_input,
+            start_pair,
+            request_route,
+            decide_route,
+            stop_route,
+            set_route,
+            crate::setup::install_microphone
         ])
         .build(tauri::generate_context!())
         .expect("could not build SpeakUp!")
@@ -796,6 +1003,7 @@ mod tests {
         let (endpoint, invite) =
             network::make_host(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).unwrap();
         let host = Arc::new(Host::new(true));
+        *host.speaker_worker.lock().await = true;
         let host_worker = host.clone();
         let token = invite.token;
         let server = tokio::spawn(async move {
@@ -818,6 +1026,7 @@ mod tests {
         network::write(
             &mut send,
             &Request {
+                routing: None,
                 token: invite.token,
                 name: "Laptop".into(),
             },
@@ -855,6 +1064,7 @@ mod tests {
         network::write(
             &mut send,
             &Request {
+                routing: None,
                 token: invite.token,
                 name: "Laptop".into(),
             },

@@ -129,7 +129,15 @@ HRESULT check_other_outputs(IMMDeviceEnumerator* devices, const std::wstring& mu
             AudioSessionState state = AudioSessionStateInactive;
             if (FAILED(result = sessions->GetSession(session_index, session.GetAddressOf())) ||
                 FAILED(result = session->GetState(&state))) return result;
-            if (state == AudioSessionStateActive) return S_FALSE;
+            if (state == AudioSessionStateActive) {
+                // SpeakUp may be feeding the virtual microphone while it shares
+                // system audio. Process loopback already excludes our audio.
+                ComPtr<IAudioSessionControl2> details;
+                DWORD pid = 0;
+                if (SUCCEEDED(session.As(&details)) &&
+                    details->GetProcessId(&pid) == S_OK && pid == GetCurrentProcessId()) continue;
+                return S_FALSE;
+            }
         }
     }
     return S_OK;

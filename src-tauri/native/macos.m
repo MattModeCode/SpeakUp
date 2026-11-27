@@ -278,6 +278,27 @@ static int run_tap(TapInput *capture, StopCallback should_stop, StatusCallback s
         goto cleanup;
     }
     started = true;
+    // Starting the aggregate registers this client even when the application
+    // did not previously own a Core Audio process object. Exclude it before
+    // opening the forwarding gate: a later virtual mic feed is our playback.
+    if (own_process == kAudioObjectUnknown) {
+        audio_error = AudioObjectGetPropertyData(kAudioObjectSystemObject, &query, sizeof(pid),
+                                                 &pid, &process_size, &own_process);
+        if (audio_error != noErr || own_process == kAudioObjectUnknown) {
+            failure = "Could not isolate SpeakUp!’s microphone feed from system audio.";
+            goto cleanup;
+        }
+        description.processes = @[@(own_process)];
+        AudioObjectPropertyAddress tap_description = address(kAudioTapPropertyDescription);
+        CFTypeRef tap_value = (__bridge CFTypeRef)description;
+        audio_error = AudioObjectSetPropertyData(tap, &tap_description, 0, NULL,
+                                                sizeof(tap_value), &tap_value);
+        if (audio_error != noErr) {
+            failure = "Could not exclude SpeakUp!’s microphone feed from system audio.";
+            goto cleanup;
+        }
+        atomic_store(&capture->confirmed_signal, false);
+    }
 
     mach_timebase_info_data_t timebase;
     mach_timebase_info(&timebase);

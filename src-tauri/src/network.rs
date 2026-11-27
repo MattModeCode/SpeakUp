@@ -684,12 +684,15 @@ async fn connect_path(
 
 #[derive(Deserialize, Serialize)]
 pub struct Request {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing: Option<u8>,
     pub token: [u8; 32],
     pub name: String,
 }
 
 #[derive(Deserialize, Serialize)]
 pub enum Reply {
+    Paired(String),
     Waiting,
     Accepted,
     Rejected(String),
@@ -949,6 +952,7 @@ mod tests {
         write(
             &mut send,
             &Request {
+                routing: None,
                 token: invite.token,
                 name: "Test".into(),
             },

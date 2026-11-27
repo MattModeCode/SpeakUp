@@ -341,16 +341,49 @@ pub struct Input {
     pub channels: u16,
 }
 
+const MICROPHONE_NAME: &str = "SpeakUp Microphone";
+#[cfg(target_os = "macos")]
+const MICROPHONE_UID: &str = "com.mattmodecode.speakup.microphone";
+
+fn is_virtual_microphone(device: &cpal::Device) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        device
+            .id()
+            .is_ok_and(|id| id.to_string().ends_with(MICROPHONE_UID))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let name = device_name(device);
+        name == MICROPHONE_NAME || name.ends_with("(SpeakUp Microphone)")
+    }
+}
+
+pub fn microphones() -> Result<Vec<Input>, String> {
+    let default_id = cpal::default_host()
+        .default_input_device()
+        .and_then(|device| device.id().ok())
+        .map(|id| id.to_string());
+    let mut devices = input_devices(1)?;
+    devices.sort_by_key(|device| Some(&device.id) != default_id.as_ref());
+    Ok(devices)
+}
+
 pub fn inputs() -> Result<Vec<Input>, String> {
+    input_devices(2)
+}
+
+fn input_devices(min_channels: u16) -> Result<Vec<Input>, String> {
     let devices = cpal::default_host()
         .input_devices()
         .map_err(|e| e.to_string())?;
     Ok(devices
+        .filter(|device| !is_virtual_microphone(device))
         .filter_map(|device| {
             let id = device.id().ok()?.to_string();
             let name = device.description().ok()?.name().to_owned();
             let channels = device.default_input_config().ok()?.channels();
-            (channels >= 2).then_some(Input { id, name, channels })
+            (channels >= min_channels).then_some(Input { id, name, channels })
         })
         .collect())
 }
@@ -382,7 +415,9 @@ pub async fn open_wired(
                         .find(|device| device.id().is_ok_and(|id| id.to_string() == device_id))
                         .ok_or_else(|| "The selected input is no longer available.".to_owned())
                 })
-                .and_then(|device| open_input(&device, pair, pipe, fault.clone()));
+                .and_then(|device| {
+                    open_input(&device, Some(pair), move |p| pipe.push(p), fault.clone())
+                });
             match stream {
                 Ok(stream) => {
                     if opened.send(Ok(())).is_err() {
@@ -409,26 +444,83 @@ pub async fn open_wired(
     Ok(ended)
 }
 
+pub fn start_microphone(
+    device_id: Option<String>,
+    stop: CancellationToken,
+) -> Result<crate::capture::Capture, String> {
+    let packets = Arc::new(ArrayQueue::new(8));
+    let queue = packets.clone();
+    let (done, ended) = oneshot::channel();
+    thread::Builder::new()
+        .name("speakup-microphone".into())
+        .spawn(move || {
+            let run = || -> Result<(), String> {
+                if stop.is_cancelled() {
+                    return Ok(());
+                }
+                let host = cpal::default_host();
+                let device = match device_id {
+                    Some(id) => host
+                        .input_devices()
+                        .map_err(|e| e.to_string())?
+                        .find(|d| d.id().is_ok_and(|key| key.to_string() == id)),
+                    None => host.default_input_device(),
+                }
+                .filter(|device| !is_virtual_microphone(device))
+                .ok_or("The selected microphone is unavailable. Choose a physical microphone.")?;
+                let name = device_name(&device);
+                let fault = Arc::new(Mutex::new(None));
+                let _stream = open_input(
+                    &device,
+                    None,
+                    move |packet| {
+                        queue.force_push(packet);
+                    },
+                    fault.clone(),
+                )
+                .map_err(|e| format!("{name}: {e}"))?;
+                while !stop.is_cancelled() {
+                    if let Some(error) = fault.lock().unwrap().take() {
+                        return Err(format!("Microphone {name} stopped. {error}"));
+                    }
+                    thread::sleep(Duration::from_millis(25));
+                }
+                Ok(())
+            };
+            let _ = done.send(run());
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(crate::capture::Capture { packets, ended })
+}
+
 fn open_input(
     device: &cpal::Device,
-    pair: usize,
-    pipe: Arc<SourcePipe>,
+    pair: Option<usize>,
+    emit: impl FnMut(Packet) + Send + 'static,
     fault: Arc<Mutex<Option<String>>>,
 ) -> Result<cpal::Stream, String> {
     let supported = device.default_input_config().map_err(|e| e.to_string())?;
     let config = supported.config();
-    let left = pair
-        .checked_mul(2)
-        .filter(|index| *index < usize::from(config.channels).saturating_sub(1))
-        .ok_or_else(|| "The selected stereo channels are unavailable.".to_owned())?;
+    let channels = usize::from(config.channels);
+    let (left, right) = match pair {
+        Some(pair) => {
+            let left = pair
+                .checked_mul(2)
+                .filter(|left| *left < channels.saturating_sub(1))
+                .ok_or("The selected stereo channels are unavailable.")?;
+            (left, left + 1)
+        }
+        None if channels > 0 => (0, (channels - 1).min(1)),
+        None => return Err("The selected microphone has no input channels.".into()),
+    };
     let stream = match supported.sample_format() {
-        cpal::SampleFormat::F32 => input_stream::<f32>(device, &config, left, pipe, fault),
-        cpal::SampleFormat::I16 => input_stream::<i16>(device, &config, left, pipe, fault),
-        cpal::SampleFormat::I32 => input_stream::<i32>(device, &config, left, pipe, fault),
-        cpal::SampleFormat::U16 => input_stream::<u16>(device, &config, left, pipe, fault),
+        cpal::SampleFormat::F32 => input_stream::<f32>(device, &config, left, right, emit, fault),
+        cpal::SampleFormat::I16 => input_stream::<i16>(device, &config, left, right, emit, fault),
+        cpal::SampleFormat::I32 => input_stream::<i32>(device, &config, left, right, emit, fault),
+        cpal::SampleFormat::U16 => input_stream::<u16>(device, &config, left, right, emit, fault),
         _ => return Err("The selected input uses an unsupported sample format.".into()),
     }
-    .map_err(|e| format!("Could not open the wired input. Check system audio permissions. {e}"))?;
+    .map_err(|e| format!("Could not open the audio input. Check microphone permissions. {e}"))?;
     stream.play().map_err(|e| e.to_string())?;
     Ok(stream)
 }
@@ -437,7 +529,8 @@ fn input_stream<T: SizedSample>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     left: usize,
-    pipe: Arc<SourcePipe>,
+    right: usize,
+    mut emit: impl FnMut(Packet) + Send + 'static,
     fault: Arc<Mutex<Option<String>>>,
 ) -> Result<cpal::Stream, cpal::BuildStreamError>
 where
@@ -451,15 +544,78 @@ where
         move |samples: &[T], _| {
             for frame in samples.chunks_exact(channels) {
                 packetizer.push(
-                    [frame[left].to_sample(), frame[left + 1].to_sample()],
+                    [frame[left].to_sample(), frame[right].to_sample()],
                     rate,
-                    &mut |packet| pipe.push(packet),
+                    &mut emit,
                 );
             }
         },
         move |error| *fault.lock().unwrap() = Some(error.to_string()),
         None,
     )
+}
+
+fn microphone_feed() -> Option<cpal::Device> {
+    cpal::default_host()
+        .output_devices()
+        .ok()?
+        .find(is_microphone_feed)
+}
+
+fn is_microphone_feed(device: &cpal::Device) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        is_virtual_microphone(device)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let name = device_name(device);
+        name == "SpeakUp Microphone Feed" || name.ends_with("(SpeakUp Microphone Feed)")
+    }
+}
+
+pub fn microphone_ready() -> bool {
+    microphone_feed().is_some()
+}
+
+pub async fn start_microphone_output(
+    slots: Arc<Slots>,
+    stop: CancellationToken,
+) -> Result<oneshot::Receiver<String>, String> {
+    let (opened, ready) = oneshot::channel();
+    let (failed, ended) = oneshot::channel();
+    thread::Builder::new()
+        .name("speakup-mic-mix".into())
+        .spawn(move || {
+            let fault = Arc::new(Mutex::new(None));
+            let stream = microphone_feed()
+                .ok_or_else(|| {
+                    format!("Install {MICROPHONE_NAME} on this computer to receive microphones.")
+                })
+                .and_then(|device| open_output(&device, slots, fault.clone()));
+            match stream {
+                Ok(_stream) => {
+                    if opened.send(Ok(())).is_err() {
+                        return;
+                    }
+                    while !stop.is_cancelled() {
+                        if let Some(error) = fault.lock().unwrap().take() {
+                            let _ = failed.send(format!("Virtual microphone stopped. {error}"));
+                            break;
+                        }
+                        thread::sleep(Duration::from_millis(25));
+                    }
+                }
+                Err(error) => {
+                    let _ = opened.send(Err(error));
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    ready
+        .await
+        .map_err(|_| "Could not start the virtual microphone.".to_owned())??;
+    Ok(ended)
 }
 
 pub async fn start_output(
@@ -483,7 +639,9 @@ pub async fn start_output(
                     || last_check.elapsed() >= Duration::from_millis(750)
                 {
                     last_check = Instant::now();
-                    let output = host.default_output_device();
+                    let output = host
+                        .default_output_device()
+                        .filter(|device| !is_microphone_feed(device));
                     let id = output.as_ref().and_then(|device| device.id().ok());
                     if error.is_some()
                         || current

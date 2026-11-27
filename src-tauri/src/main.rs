@@ -4,6 +4,7 @@ mod audio;
 mod capture;
 mod network;
 mod session;
+mod setup;
 
 fn main() {
     capture::watchdog();

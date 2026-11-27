@@ -1,0 +1,526 @@
+diff --git a/audio/sysvad/EndpointsCommon/EndpointsCommon.vcxproj b/audio/sysvad/EndpointsCommon/EndpointsCommon.vcxproj
+index c1ba8b1..dae2afe 100644
+--- a/audio/sysvad/EndpointsCommon/EndpointsCommon.vcxproj
++++ b/audio/sysvad/EndpointsCommon/EndpointsCommon.vcxproj
+@@ -92,10 +92,10 @@
+     <ResourceCompile>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(DDK_INC_PATH);..</AdditionalIncludeDirectories>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_USB_SIDEBAND</PreprocessorDefinitions>
+     </ResourceCompile>
+     <ClCompile>
+       <LanguageStandard>stdcpp17</LanguageStandard>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(DDK_INC_PATH);..;.</AdditionalIncludeDirectories>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND;_NEW_DELETE_OPERATORS_</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;_NEW_DELETE_OPERATORS_</PreprocessorDefinitions>
+       <ExceptionHandling>
+       </ExceptionHandling>
+@@ -104,5 +104,5 @@
+     <Midl>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(DDK_INC_PATH);..</AdditionalIncludeDirectories>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_USB_SIDEBAND</PreprocessorDefinitions>
+     </Midl>
+     <DriverSign>
+@@ -113,10 +113,10 @@
+     <ResourceCompile>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(DDK_INC_PATH);..</AdditionalIncludeDirectories>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_USB_SIDEBAND</PreprocessorDefinitions>
+     </ResourceCompile>
+     <ClCompile>
+       <LanguageStandard>stdcpp17</LanguageStandard>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(DDK_INC_PATH);..;.</AdditionalIncludeDirectories>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND;_NEW_DELETE_OPERATORS_</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;_NEW_DELETE_OPERATORS_</PreprocessorDefinitions>
+       <ExceptionHandling>
+       </ExceptionHandling>
+@@ -125,5 +125,5 @@
+     <Midl>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(DDK_INC_PATH);..</AdditionalIncludeDirectories>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_USB_SIDEBAND</PreprocessorDefinitions>
+     </Midl>
+     <DriverSign>
+@@ -134,10 +134,10 @@
+     <ResourceCompile>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(DDK_INC_PATH);..</AdditionalIncludeDirectories>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_USB_SIDEBAND</PreprocessorDefinitions>
+     </ResourceCompile>
+     <ClCompile>
+       <LanguageStandard>stdcpp17</LanguageStandard>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(DDK_INC_PATH);..;.</AdditionalIncludeDirectories>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND;_NEW_DELETE_OPERATORS_</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;_NEW_DELETE_OPERATORS_</PreprocessorDefinitions>
+       <ExceptionHandling>
+       </ExceptionHandling>
+@@ -146,5 +146,5 @@
+     <Midl>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(DDK_INC_PATH);..</AdditionalIncludeDirectories>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_USB_SIDEBAND</PreprocessorDefinitions>
+     </Midl>
+     <DriverSign>
+@@ -155,10 +155,10 @@
+     <ResourceCompile>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(DDK_INC_PATH);..</AdditionalIncludeDirectories>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_USB_SIDEBAND</PreprocessorDefinitions>
+     </ResourceCompile>
+     <ClCompile>
+       <LanguageStandard>stdcpp17</LanguageStandard>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(DDK_INC_PATH);..;.</AdditionalIncludeDirectories>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND;_NEW_DELETE_OPERATORS_</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;_NEW_DELETE_OPERATORS_</PreprocessorDefinitions>
+       <ExceptionHandling>
+       </ExceptionHandling>
+@@ -167,5 +167,5 @@
+     <Midl>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(DDK_INC_PATH);..</AdditionalIncludeDirectories>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_USB_SIDEBAND</PreprocessorDefinitions>
+     </Midl>
+     <DriverSign>
+diff --git a/audio/sysvad/EndpointsCommon/minwavertstream.cpp b/audio/sysvad/EndpointsCommon/minwavertstream.cpp
+index adea0c8..115e62b 100644
+--- a/audio/sysvad/EndpointsCommon/minwavertstream.cpp
++++ b/audio/sysvad/EndpointsCommon/minwavertstream.cpp
+@@ -7,4 +7,7 @@
+ #include "UnittestData.h"
+ #include "AudioModuleHelper.h"
++#include "feed.h"
++
++static MicrophoneFeed feed{};
+ #define MINWAVERTSTREAM_POOLTAG 'SRWM'
+ 
+@@ -345,91 +348,5 @@ Return Value:
+     }
+ 
+-    if (m_bCapture)
+-    {
+-        ReadRegistrySettings();
+-            DWORD toneFrequency = 0;
+-            DWORD toneAmplitude = 0;
+-            DWORD toneDCOffset = 0;
+-            DWORD toneInitialPhase = 0;
+-
+-            double toneAmplitudeDouble = 0;
+-            double toneDCOffsetDouble = 0;
+-            double toneInitialPhaseDouble = 0;
+-
+-            if (m_pMiniport->IsLoopbackPin(Pin_))
+-            {
+-                //
+-                // Loopbacks pins use a different frequency for test validation.
+-                //
+-                toneFrequency = m_ulLoopbackCaptureToneFrequency;
+-                toneAmplitude = m_dwLoopbackCaptureToneAmplitude;
+-                toneDCOffset  = m_dwLoopbackCaptureToneDCOffset;
+-                toneInitialPhase = m_dwLoopbackCaptureToneInitialPhase;
+-            }
+-            else
+-            {
+-                //
+-                // Init sine wave generator. To exercise the SignalProcessingMode parameter
+-                // this sample driver selects the frequency based on the parameter.
+-                //
+-                toneFrequency = m_ulHostCaptureToneFrequency;
+-                toneAmplitude = m_dwHostCaptureToneAmplitude;
+-                toneDCOffset  = m_dwHostCaptureToneDCOffset;
+-                toneInitialPhase = m_dwHostCaptureToneInitialPhase;
+-            }
+-
+-            if (labs(toneAmplitude) > 100)
+-            {
+-                toneAmplitude = toneAmplitude > 0 ? 100 : -100;
+-            }
+-
+-            if (labs(toneDCOffset) > 100)
+-            {
+-                toneDCOffset = toneDCOffset > 0 ? 100 : -100;
+-            }
+-
+-            DWORD abssum = labs(toneAmplitude) + labs(toneDCOffset);
+-            
+-            if ( abssum > 100)
+-            {
+-                toneAmplitudeDouble = ((double)toneAmplitude) / abssum;
+-                toneDCOffsetDouble = ((double)toneDCOffset) / abssum;
+-            }
+-            else
+-            {
+-                toneAmplitudeDouble = ((double)toneAmplitude) / 100.0;
+-                toneDCOffsetDouble = ((double)toneDCOffset) / 100.0;
+-            }
+-
+-            if (labs(toneInitialPhase) > 31416)
+-            {
+-                toneInitialPhase = toneInitialPhase > 0 ? 31416 : -31416;
+-            }
+-
+-            toneInitialPhaseDouble = (double)toneInitialPhase / 10000;
+-
+-            ntStatus = m_ToneGenerator.Init(toneFrequency, toneAmplitudeDouble, toneDCOffsetDouble, toneInitialPhaseDouble, m_pWfExt);
+-        if (!NT_SUCCESS(ntStatus))
+-        {
+-            return ntStatus;
+-        }
+-    }
+-    else if (!g_DoNotCreateDataFiles)
+-    {
+-        //
+-        // Create an output file for the render data.
+-        //
+-        DPF(D_TERSE, ("SaveData %p", &m_SaveData));
+-        ntStatus = m_SaveData.SetDataFormat(DataFormat_);
+-        if (NT_SUCCESS(ntStatus))
+-        {
+-            ntStatus = m_SaveData.Initialize(m_pMiniport->IsOffloadPin(Pin_));
+-        }
+-    
+-        if (!NT_SUCCESS(ntStatus))
+-        {
+-            return ntStatus;
+-        }
+-    }
++    m_FeedProtected = FALSE;
+ 
+     //
+@@ -1364,4 +1281,8 @@ NTSTATUS CMiniportWaveRTStream::SetState
+     }
+ 
++    if (!m_pMiniport->IsLoopbackPin(m_ulPin) && (m_KsState == KSSTATE_RUN || State_ == KSSTATE_RUN))
++    {
++        feed.clear();
++    }
+     m_KsState = State_;
+ 
+@@ -1470,7 +1391,6 @@ VOID CMiniportWaveRTStream::UpdatePosition
+         }
+ 
+-        if (!g_DoNotCreateDataFiles)
++        if (!InterlockedCompareExchange(&m_FeedProtected, 0, 0))
+         {
+-            // Read from buffer and write to a file.
+             ReadBytes(ByteDisplacement);
+         }
+@@ -1510,5 +1430,7 @@ ByteDisplacement - # of bytes to process.
+ --*/
+ {
+-    ULONG bufferOffset = m_ullLinearPosition % m_ulDmaBufferSize;
++    ULONG skipped = ByteDisplacement > m_ulDmaBufferSize ? ByteDisplacement - m_ulDmaBufferSize : 0;
++    ULONG bufferOffset = (m_ullLinearPosition + skipped) % m_ulDmaBufferSize;
++    ByteDisplacement -= skipped;
+ 
+     // Normally this will loop no more than once for a single wrap, but if
+@@ -1517,5 +1439,8 @@ ByteDisplacement - # of bytes to process.
+     {
+         ULONG runWrite = min(ByteDisplacement, m_ulDmaBufferSize - bufferOffset);
+-            m_ToneGenerator.GenerateSine(m_pDmaBuffer + bufferOffset, runWrite);
++        if (m_pMiniport->IsLoopbackPin(m_ulPin))
++            RtlZeroMemory(m_pDmaBuffer + bufferOffset, runWrite);
++        else
++            feed.read(reinterpret_cast<SHORT*>(m_pDmaBuffer + bufferOffset), runWrite / sizeof(SHORT));
+         bufferOffset = (bufferOffset + runWrite) % m_ulDmaBufferSize;
+         ByteDisplacement -= runWrite;
+@@ -1541,5 +1466,7 @@ ByteDisplacement - # of bytes to process.
+ --*/
+ {
+-    ULONG bufferOffset = m_ullLinearPosition % m_ulDmaBufferSize;
++    ULONG skipped = ByteDisplacement > m_ulDmaBufferSize ? ByteDisplacement - m_ulDmaBufferSize : 0;
++    ULONG bufferOffset = (m_ullLinearPosition + skipped) % m_ulDmaBufferSize;
++    ByteDisplacement -= skipped;
+ 
+     // Normally this will loop no more than once for a single wrap, but if
+@@ -1548,5 +1475,5 @@ ByteDisplacement - # of bytes to process.
+     {
+         ULONG runWrite = min(ByteDisplacement, m_ulDmaBufferSize - bufferOffset);
+-        m_SaveData.WriteData(m_pDmaBuffer + bufferOffset, runWrite);
++        feed.write(reinterpret_cast<const SHORT*>(m_pDmaBuffer + bufferOffset), runWrite / (2 * sizeof(SHORT)));
+         bufferOffset = (bufferOffset + runWrite) % m_ulDmaBufferSize;
+         ByteDisplacement -= runWrite;
+@@ -1606,5 +1533,6 @@ Return Value:
+     // stream indicates that the stream is CopyProtected, stop writing to disk.
+     //
+-    m_SaveData.Disable(drmRights->CopyProtect);
++    InterlockedExchange(&m_FeedProtected, drmRights->CopyProtect || drmRights->DigitalOutputDisable);
++    feed.clear();
+ 
+     //
+diff --git a/audio/sysvad/EndpointsCommon/minwavertstream.h b/audio/sysvad/EndpointsCommon/minwavertstream.h
+index 4e9e882..79ea14e 100644
+--- a/audio/sysvad/EndpointsCommon/minwavertstream.h
++++ b/audio/sysvad/EndpointsCommon/minwavertstream.h
+@@ -93,4 +93,5 @@ protected:
+     ULONG                       m_ulPin;
+     BOOLEAN                     m_bCapture;
++    volatile LONG               m_FeedProtected;
+     BOOLEAN                     m_bUnregisterStream;
+     ULONG                       m_ulDmaBufferSize;
+diff --git a/audio/sysvad/TabletAudioSample/TabletAudioSample.rc b/audio/sysvad/TabletAudioSample/TabletAudioSample.rc
+index 3ab06ea..7907746 100644
+--- a/audio/sysvad/TabletAudioSample/TabletAudioSample.rc
++++ b/audio/sysvad/TabletAudioSample/TabletAudioSample.rc
+@@ -18,7 +18,7 @@ Abstract:
+ #define VER_FILETYPE                VFT_DRV
+ #define VER_FILESUBTYPE             VFT2_DRV_SOUND
+-#define VER_FILEDESCRIPTION_STR     "Microsoft Virtual Audio Tablet Sample Driver"
+-#define VER_INTERNALNAME_STR        "TabletAudioSample.sys"
+-#define VER_ORIGINALFILENAME_STR    "TabletAudioSample.sys"
++#define VER_FILEDESCRIPTION_STR     "SpeakUp Microphone"
++#define VER_INTERNALNAME_STR        "SpeakUpMic.sys"
++#define VER_ORIGINALFILENAME_STR    "SpeakUpMic.sys"
+ 
+ #define VER_LEGALCOPYRIGHT_YEARS    "2013"
+diff --git a/audio/sysvad/TabletAudioSample/TabletAudioSample.vcxproj b/audio/sysvad/TabletAudioSample/TabletAudioSample.vcxproj
+index a37a16b..0670894 100644
+--- a/audio/sysvad/TabletAudioSample/TabletAudioSample.vcxproj
++++ b/audio/sysvad/TabletAudioSample/TabletAudioSample.vcxproj
+@@ -197,5 +197,5 @@
+         see INF file for more info.
+     -->
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND;_USE_IPortClsRuntimePower;_NEW_DELETE_OPERATORS_</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;_USE_IPortClsRuntimePower;_NEW_DELETE_OPERATORS_</PreprocessorDefinitions>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);..\EndpointsCommon;.</AdditionalIncludeDirectories>
+       <ExceptionHandling>
+@@ -203,9 +203,9 @@
+     </ClCompile>
+     <Midl>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND;_USE_IPortClsRuntimePower</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;_USE_IPortClsRuntimePower</PreprocessorDefinitions>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);..\EndpointsCommon</AdditionalIncludeDirectories>
+     </Midl>
+     <ResourceCompile>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND;_USE_IPortClsRuntimePower</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;_USE_IPortClsRuntimePower</PreprocessorDefinitions>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);..\EndpointsCommon</AdditionalIncludeDirectories>
+     </ResourceCompile>
+@@ -220,5 +220,5 @@
+     <ClCompile>
+       <LanguageStandard>stdcpp17</LanguageStandard>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND;_USE_IPortClsRuntimePower;_NEW_DELETE_OPERATORS_</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;_USE_IPortClsRuntimePower;_NEW_DELETE_OPERATORS_</PreprocessorDefinitions>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);..\EndpointsCommon;.</AdditionalIncludeDirectories>
+       <ExceptionHandling>
+@@ -226,9 +226,9 @@
+     </ClCompile>
+     <Midl>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND;_USE_IPortClsRuntimePower</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;_USE_IPortClsRuntimePower</PreprocessorDefinitions>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);..\EndpointsCommon</AdditionalIncludeDirectories>
+     </Midl>
+     <ResourceCompile>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND;_USE_IPortClsRuntimePower</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;_USE_IPortClsRuntimePower</PreprocessorDefinitions>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);..\EndpointsCommon</AdditionalIncludeDirectories>
+     </ResourceCompile>
+@@ -243,5 +243,5 @@
+     <ClCompile>
+       <LanguageStandard>stdcpp17</LanguageStandard>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND;_USE_IPortClsRuntimePower;_NEW_DELETE_OPERATORS_</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;_USE_IPortClsRuntimePower;_NEW_DELETE_OPERATORS_</PreprocessorDefinitions>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);..\EndpointsCommon;.</AdditionalIncludeDirectories>
+       <ExceptionHandling>
+@@ -249,9 +249,9 @@
+     </ClCompile>
+     <Midl>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND;_USE_IPortClsRuntimePower</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;_USE_IPortClsRuntimePower</PreprocessorDefinitions>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);..\EndpointsCommon</AdditionalIncludeDirectories>
+     </Midl>
+     <ResourceCompile>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND;_USE_IPortClsRuntimePower</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;_USE_IPortClsRuntimePower</PreprocessorDefinitions>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);..\EndpointsCommon</AdditionalIncludeDirectories>
+     </ResourceCompile>
+@@ -266,5 +266,5 @@
+     <ClCompile>
+       <LanguageStandard>stdcpp17</LanguageStandard>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND;_USE_IPortClsRuntimePower;_NEW_DELETE_OPERATORS_</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;_USE_IPortClsRuntimePower;_NEW_DELETE_OPERATORS_</PreprocessorDefinitions>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);..\EndpointsCommon;.</AdditionalIncludeDirectories>
+       <ExceptionHandling>
+@@ -272,9 +272,9 @@
+     </ClCompile>
+     <Midl>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND;_USE_IPortClsRuntimePower</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;_USE_IPortClsRuntimePower</PreprocessorDefinitions>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);..\EndpointsCommon</AdditionalIncludeDirectories>
+     </Midl>
+     <ResourceCompile>
+-      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;SYSVAD_BTH_BYPASS;SYSVAD_USB_SIDEBAND;_USE_IPortClsRuntimePower</PreprocessorDefinitions>
++      <PreprocessorDefinitions>%(PreprocessorDefinitions);_USE_WAVERT_;_USE_IPortClsRuntimePower</PreprocessorDefinitions>
+       <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);..\EndpointsCommon</AdditionalIncludeDirectories>
+     </ResourceCompile>
+@@ -300,5 +300,5 @@
+   </ItemGroup>
+   <ItemGroup>
+-    <Inf Exclude="@(Inx)" Include="*.inx" />
++    <Inf Exclude="@(Inx)" Include="SpeakUpMic.inx" />
+     <FilesToPackage Include="$(TargetPath)" Condition="'$(ConfigurationType)'=='Driver' or '$(ConfigurationType)'=='DynamicLibrary'" />
+   </ItemGroup>
+diff --git a/audio/sysvad/TabletAudioSample/hdmitoptable.h b/audio/sysvad/TabletAudioSample/hdmitoptable.h
+index c360d79..1872c2d 100644
+--- a/audio/sysvad/TabletAudioSample/hdmitoptable.h
++++ b/audio/sysvad/TabletAudioSample/hdmitoptable.h
+@@ -16,4 +16,6 @@ Abstract:
+ #define _SYSVAD_HDMITOPTABLE_H_
+ 
++DEFINE_GUID(SPEAKUP_FEED_NAME, 0xbb947d9c, 0x4db2, 0x4149, 0x9d, 0x06, 0x2e, 0x68, 0x7c, 0xf6, 0xb9, 0x27);
++
+ //=============================================================================
+ static
+@@ -155,6 +157,6 @@ PCPIN_DESCRIPTOR HdmiTopoMiniportPins[] =
+       KSPIN_DATAFLOW_OUT,                               // DataFlow
+       KSPIN_COMMUNICATION_NONE,                         // Communication
+-      &KSNODETYPE_HDMI_INTERFACE,                       // Category
+-      NULL,                                             // Name
++      &KSNODETYPE_SPEAKER,                       // Category
++      &SPEAKUP_FEED_NAME,                                             // Name
+       0                                                 // Reserved
+     }
+diff --git a/audio/sysvad/TabletAudioSample/hdmiwavtable.h b/audio/sysvad/TabletAudioSample/hdmiwavtable.h
+index bd0f923..b3103a0 100644
+--- a/audio/sysvad/TabletAudioSample/hdmiwavtable.h
++++ b/audio/sysvad/TabletAudioSample/hdmiwavtable.h
+@@ -30,6 +30,6 @@ Abstract:
+ #define HDMI_HOST_MIN_BITS_PER_SAMPLE            16      // Min Bits Per Sample
+ #define HDMI_HOST_MAX_BITS_PER_SAMPLE            16      // Max Bits Per Sample
+-#define HDMI_HOST_MIN_SAMPLE_RATE                44100   // Min Sample Rate
+-#define HDMI_HOST_MAX_SAMPLE_RATE                96000   // Max Sample Rate
++#define HDMI_HOST_MIN_SAMPLE_RATE                48000   // Min Sample Rate
++#define HDMI_HOST_MAX_SAMPLE_RATE                48000   // Max Sample Rate
+ 
+ #define HDMI_LOOPBACK_MAX_CHANNELS               HDMI_HOST_MAX_CHANNELS          // Must be equal to host pin's Max Channels.
+@@ -66,5 +66,5 @@ Abstract:
+ // Max # of pin instances.
+ //
+-#define HDMI_MAX_INPUT_SYSTEM_STREAMS            2
++#define HDMI_MAX_INPUT_SYSTEM_STREAMS            1
+ #define HDMI_MAX_OUTPUT_LOOPBACK_STREAMS         MAX_OUTPUT_LOOPBACK_STREAMS
+ 
+@@ -436,5 +436,5 @@ MODE_AND_DEFAULT_FORMAT HdmiHostPinSupportedDeviceModes[] =
+     {
+         STATIC_AUDIO_SIGNALPROCESSINGMODE_RAW,
+-        NULL, // just an example of no default format for this endpoint/mode   
++        &HdmiHostPinSupportedDeviceFormats[1].DataFormat, // 48 kHz stereo PCM   
+     }
+ };
+@@ -449,6 +449,6 @@ PIN_DEVICE_FORMATS_AND_MODES HdmiPinDeviceFormatsAndModes[] =
+     {
+         SystemRenderPin,
+-        HdmiHostPinSupportedDeviceFormats,
+-        SIZEOF_ARRAY(HdmiHostPinSupportedDeviceFormats),
++        &HdmiHostPinSupportedDeviceFormats[1],
++        1,
+         HdmiHostPinSupportedDeviceModes,
+         SIZEOF_ARRAY(HdmiHostPinSupportedDeviceModes)
+@@ -456,6 +456,6 @@ PIN_DEVICE_FORMATS_AND_MODES HdmiPinDeviceFormatsAndModes[] =
+     {
+         RenderLoopbackPin,
+-        HdmiHostPinSupportedDeviceFormats,   // Must support all the formats supported by host pin
+-        SIZEOF_ARRAY(HdmiHostPinSupportedDeviceFormats),
++        &HdmiHostPinSupportedDeviceFormats[1],
++        1,
+         NULL,   // loopback doesn't support modes.
+         0
+@@ -640,20 +640,4 @@ PKSDATARANGE HdmiPinDataRangePointersStream[] =
+ {
+     PKSDATARANGE(&HdmiPinDataRangesStream[0]),
+-    PKSDATARANGE(&PinDataRangeAttributeList),
+-    PKSDATARANGE(&HdmiPinDataRangesStream[2]),
+-    PKSDATARANGE(&PinDataRangeAttributeList),
+-    PKSDATARANGE(&HdmiPinDataRangesStream[3]),
+-    PKSDATARANGE(&PinDataRangeAttributeList),
+-    PKSDATARANGE(&HdmiPinDataRangesStream[4]),
+-    PKSDATARANGE(&PinDataRangeAttributeList),
+-    PKSDATARANGE(&HdmiPinDataRangesStream[5]),
+-    PKSDATARANGE(&PinDataRangeAttributeList),
+-    PKSDATARANGE(&HdmiPinDataRangesStream[6]),
+-    PKSDATARANGE(&PinDataRangeAttributeList),
+-    PKSDATARANGE(&HdmiPinDataRangesStream[7]),
+-    PKSDATARANGE(&PinDataRangeAttributeList),
+-    PKSDATARANGE(&HdmiPinDataRangesStream[8]),
+-    PKSDATARANGE(&PinDataRangeAttributeList),
+-    PKSDATARANGE(&HdmiPinDataRangesStream[9]),
+     PKSDATARANGE(&PinDataRangeAttributeList)
+ };
+diff --git a/audio/sysvad/TabletAudioSample/micinwavtable.h b/audio/sysvad/TabletAudioSample/micinwavtable.h
+index 64acba0..9e17573 100644
+--- a/audio/sysvad/TabletAudioSample/micinwavtable.h
++++ b/audio/sysvad/TabletAudioSample/micinwavtable.h
+@@ -22,5 +22,5 @@ Abstract:
+ #define MICIN_MIN_BITS_PER_SAMPLE_PCM       16      // Min Bits Per Sample
+ #define MICIN_MAX_BITS_PER_SAMPLE_PCM       16      // Max Bits Per Sample
+-#define MICIN_MIN_SAMPLE_RATE               8000    // Min Sample Rate
++#define MICIN_MIN_SAMPLE_RATE               48000    // Min Sample Rate
+ #define MICIN_MAX_SAMPLE_RATE               48000   // Max Sample Rate
+ 
+@@ -28,5 +28,5 @@ Abstract:
+ // Max # of pin instances.
+ //
+-#define MICIN_MAX_INPUT_STREAMS             5
++#define MICIN_MAX_INPUT_STREAMS             1
+ 
+ //=============================================================================
+@@ -252,13 +252,13 @@ MODE_AND_DEFAULT_FORMAT MicInPinSupportedDeviceModes[] =
+     {
+         STATIC_AUDIO_SIGNALPROCESSINGMODE_SPEECH,
+-        &MicInPinSupportedDeviceFormats[2].DataFormat, // 16KHz
++        &MicInPinSupportedDeviceFormats[7].DataFormat, // 48 kHz
+     },
+     {
+         STATIC_AUDIO_SIGNALPROCESSINGMODE_COMMUNICATIONS,
+-        &MicInPinSupportedDeviceFormats[4].DataFormat, // 24KHz
++        &MicInPinSupportedDeviceFormats[7].DataFormat, // 48 kHz
+     },
+     {
+         STATIC_AUDIO_SIGNALPROCESSINGMODE_FAR_FIELD_SPEECH,
+-        &MicInPinSupportedDeviceFormats[2].DataFormat, // 16KHz
++        &MicInPinSupportedDeviceFormats[7].DataFormat, // 48 kHz
+     },
+ };
+@@ -279,6 +279,6 @@ PIN_DEVICE_FORMATS_AND_MODES MicInPinDeviceFormatsAndModes[] =
+     {
+         SystemCapturePin,
+-        MicInPinSupportedDeviceFormats,
+-        SIZEOF_ARRAY(MicInPinSupportedDeviceFormats),
++        &MicInPinSupportedDeviceFormats[7], // 48 kHz mono PCM
++        1,
+         MicInPinSupportedDeviceModes,
+         SIZEOF_ARRAY(MicInPinSupportedDeviceModes)
+diff --git a/audio/sysvad/TabletAudioSample/minipairs.h b/audio/sysvad/TabletAudioSample/minipairs.h
+index 0d00f5a..dbbe2d7 100644
+--- a/audio/sysvad/TabletAudioSample/minipairs.h
++++ b/audio/sysvad/TabletAudioSample/minipairs.h
+@@ -510,8 +510,8 @@ static
+ PENDPOINT_MINIPAIR  g_RenderEndpoints[] = 
+ {
+-    &SpeakerMiniports,
+-    &SpeakerHpMiniports,
++
++
+     &HdmiMiniports,
+-    &SpdifMiniports,
++
+ };
+ 
+@@ -526,7 +526,4 @@ PENDPOINT_MINIPAIR  g_CaptureEndpoints[] =
+ {
+     &MicInMiniports,
+-    &MicArray1Miniports,
+-    &MicArray2Miniports,
+-    &MicArray3Miniports,
+ };
+ 
+diff --git a/audio/sysvad/adapter.cpp b/audio/sysvad/adapter.cpp
+index 0f44c59..d0d3adf 100644
+--- a/audio/sysvad/adapter.cpp
++++ b/audio/sysvad/adapter.cpp
+@@ -430,5 +430,4 @@ Returns:
+     RTL_QUERY_REGISTRY_TABLE    paramTable[] = {
+     // QueryRoutine     Flags                                               Name                     EntryContext             DefaultType                                                    DefaultData              DefaultLength
+-        { NULL,   RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK, L"DoNotCreateDataFiles", &g_DoNotCreateDataFiles, (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD, &g_DoNotCreateDataFiles, sizeof(ULONG)},
+         { NULL,   RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK, L"DisableToneGenerator", &g_DisableToneGenerator, (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD, &g_DisableToneGenerator, sizeof(ULONG)},
+ #ifdef SYSVAD_BTH_BYPASS

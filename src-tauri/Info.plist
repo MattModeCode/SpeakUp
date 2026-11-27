@@ -5,7 +5,7 @@
     <key>NSAudioCaptureUsageDescription</key>
     <string>SpeakUp! captures this Mac’s system audio when you choose to send it to a speaker laptop.</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>SpeakUp! uses the line input you select to mix a wired laptop into the speaker output.</string>
+    <string>SpeakUp! uses the microphone you choose to share with a paired device, or the line input you select for the speaker mixer.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>SpeakUp! connects to approved computers on your local network to share audio.</string>
 </dict>

@@ -1,13 +1,24 @@
 # SpeakUp!
 
-Send system audio from a Windows laptop or Mac to one speaker laptop. The speaker laptop can mix up to four sources and adjust their levels independently. Its system output and master volume stay in the operating system’s sound settings.
+Pair Windows and Mac laptops to share speakers and microphones over the same connection. Each receiving laptop can mix up to four microphones into **SpeakUp Microphone**, the input selectable in calling and recording apps. The speaker mixer has its own four inputs.
 
 ## Connect two laptops
 
-1. Install SpeakUp! on both laptops. Open **Host audio** on the laptop connected to the speakers.
-2. Choose **Shared Wi-Fi or LAN** or **Direct Ethernet**, select the host’s network interface, and start hosting. Copy the invite. Treat it as a password for the current session.
-3. Open **Send audio** on the other laptop. Enter its name, paste the invite, and send the request. Approve the request on the speaker laptop.
-4. On Windows, keep audio playing throughout the sender’s mute check. On macOS, allow system audio recording when prompted and play a sound to confirm capture. While sharing, the sender’s local playback is suppressed and the host’s mixer controls the incoming level.
+1. On either laptop, choose **Host a session**. Select **Shared Wi-Fi or LAN** or **Direct Ethernet**, select the network interface, and start hosting. Copy the invite and share it privately with the other laptop.
+2. On the other laptop, choose **Join a session**, enter its name and paste the invite. Approve the pairing request on the host.
+3. Under **Speakers** or **Microphones**, select the paired device and audio direction. Request sharing and approve it on the other laptop. Both laptops can stop a route. **Stop session** disconnects all routes on that laptop.
+
+### Use Windows speakers and a Windows microphone from a Mac
+
+On the Mac, request **This laptop’s audio to their speakers** with the Windows laptop selected. Approve on Windows. The Mac sends its full system mix and suppresses local playback while sharing.
+
+On the Mac, open **Microphones** and choose **Set up microphone input**. Complete the bundled installer, restart if prompted, then choose **Refresh devices**. Select **Their microphone to this laptop’s apps** and request microphone sharing. On Windows, choose the physical mic and approve. In the Mac calling or recording app, select **SpeakUp Microphone** as the input. Stopping speaker sharing leaves the microphone available, and vice versa. Reverse the directions to use the Mac’s hardware from Windows.
+
+Only the laptop receiving microphone audio needs the virtual device. Once installed, the device stays available and supplies silence when no audio arrives. The receiving laptop can mute and adjust each connected mic. If a physical mic is unplugged, refresh devices, choose another mic and request the route again. When the physical microphone picks up sound from nearby speakers, use headphones or move the mic farther away.
+
+### Share speakers with an older version
+
+Older senders can use the host invite as before when the invite format is compatible. To join an older host from an updated laptop, expand **Older host** and enable **Send system audio on approval**. Microphone routing requires updated copies of SpeakUp on both laptops.
 
 Windows support is scoped to system audio on one default shared-mode playback device. Apps routing audio elsewhere, exclusive audio sessions, and protected media can prevent reliable sharing. If the mute check fails, verify the output in Windows Sound settings or use a wired input.
 
@@ -34,6 +45,8 @@ cargo test --locked --manifest-path src-tauri/Cargo.toml
 npm run tauri -- dev
 ```
 
+To include the virtual microphone in a local installer, build its package first. On macOS run `bash src-tauri/native/mac-microphone/package.sh`. On Windows use a Visual Studio 2022 x64 developer shell with the matching Windows SDK and WDK, then run `./src-tauri/native/windows-mic/build.ps1 -OutputDirectory src-tauri/resources/windows-mic`. The desktop CI workflow runs these steps before bundling.
+
 Build installers on the corresponding platform with `npm run tauri -- build --bundles dmg -- --locked` on macOS or `npm run tauri -- build --bundles nsis -- --locked` on Windows. Desktop CI stages unsigned installer artifacts for testing. The hardware qualification record tracks readiness for distribution.
 
 ## Hardware qualification
@@ -45,6 +58,9 @@ The end-to-end acceptance targets are p95 ≤60 ms over clean Wi-Fi and p95 ≤4
 | Windows → Mac, Wi-Fi and direct Ethernet | Pending physical laptops and measurement rig |
 | Mac → Windows, Wi-Fi and direct Ethernet | Pending physical laptops and measurement rig |
 | Host-only stereo input with no sender software | Pending USB line input and measurement rig |
+| Mac full mix to Windows speakers while a Mac recorder captures the Windows mic, independently stop and restart each route | Pending physical laptops |
+| Reverse speaker and microphone directions, four-mic recording, permission denial and unplug | Pending physical devices |
+| Virtual microphone setup, repair, upgrade and removal on clean Windows and Mac systems | Pending signed installers and physical systems |
 | Four simultaneous sources for 30 minutes | Pending physical devices |
 
 For each network direction, use a two-channel acquisition rig with one channel recording a calibrated reference pulse at source playback and the other recording the host’s wired output. Capture at least 100 pulses, subtract measured fixture delay, and record the median and p95. Check the sender separately with a microphone or electrical monitor to confirm it remains silent. With four sources, record drop counters, interruptions, and buffer drift. Record OS versions, audio devices, connection type, and result for each test. Repeat with sender exit and forced termination, cable removal, permission denial, and output route changes. Before releasing signed installers, complete the physical tests on both platforms and configure signing and notarization.

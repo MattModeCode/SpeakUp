@@ -74,3 +74,9 @@ html, body, .app { min-height: 100%; }
   .source-volume { grid-column: 1; grid-row: 3; }
   .source-actions { grid-column: 2; grid-row: 1 / 4; flex-direction: column; }
 }
+
+#routes-panel { margin-top: var(--column-gap); }
+.route-form, .mic-setup { display: grid; gap: var(--space-sm); justify-items: start; }
+.route-form .field-grid { width: 100%; }
+.route-card { display: grid; gap: var(--space-sm); padding-block: var(--space-md); border-top: 1px solid var(--edge); }
+.route-card .audio-source { padding-inline: 0; }

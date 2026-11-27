@@ -41,6 +41,34 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Build macOS microphone installer
+        if: runner.os == 'macOS'
+        run: bash src-tauri/native/mac-microphone/package.sh
+      - name: Build Windows microphone driver and installer
+        id: windows-mic
+        if: runner.os == 'Windows'
+        # The driver is unverified. Only a Windows microphone receiver needs it,
+        # so a failure here must not block the app installer.
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'wdksetup.exe'
+          Invoke-WebRequest 'https://go.microsoft.com/fwlink/?linkid=2335869' -OutFile $setup
+          $signature = Get-AuthenticodeSignature $setup
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            throw 'Unable to verify Microsoft WDK installer'
+          }
+          $result = Start-Process $setup -ArgumentList '/quiet','/norestart' -Wait -PassThru
+          if ($result.ExitCode -notin 0,3010) { throw "WDK installation failed ($($result.ExitCode))" }
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -version '[17.0,18.0)' -property installationPath
+          if (!$vs) { throw 'Visual Studio 2022 is required to build with WDK 26100' }
+          & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          ./src-tauri/native/windows-mic/build.ps1 -OutputDirectory src-tauri/resources/windows-mic
+      - name: Report missing Windows microphone driver
+        if: steps.windows-mic.outcome == 'failure'
+        shell: pwsh
+        run: Write-Output '::warning::The Windows microphone driver failed to build. This installer cannot receive microphones on Windows.'
       - run: npm run tauri -- build --bundles ${{ matrix.bundle }} -- --locked
       - uses: actions/upload-artifact@v7
         with:

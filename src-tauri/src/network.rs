@@ -570,21 +570,65 @@ impl ServerCertVerifier for PinnedCertificate {
     }
 }
 
-pub async fn connect(invite: &Invite) -> Result<(Endpoint, Connection), String> {
-    let entries = local_interfaces();
-    let mut attempts = tokio::task::JoinSet::new();
-    for &destination in &invite.addresses {
-        let paths = if invite.routed && !link_local(destination.ip()) {
-            route_source(destination)
-                .map(|source| vec![(source, destination)])
-                .unwrap_or_default()
-        } else {
-            same_link_paths(&entries, destination)
-        };
-        for (source, destination) in paths {
-            let pin = invite.fingerprint;
-            attempts.spawn(async move { connect_path(pin, source, destination).await });
+const DIRECT_HEAD_START: Duration = Duration::from_millis(150);
+
+#[derive(Debug, PartialEq, Eq)]
+struct Path {
+    source: SocketAddr,
+    destination: SocketAddr,
+    delay: Duration,
+}
+
+fn connection_paths(
+    invite: &Invite,
+    entries: &[LocalAddress],
+    route: impl Fn(SocketAddr) -> Option<SocketAddr>,
+) -> Vec<Path> {
+    let mut paths = Vec::new();
+    let mut add = |mut source: SocketAddr, destination, delay| {
+        // The route probe uses an ephemeral port, interface entries use PORT.
+        // Both describe the same path when the IP and scope match.
+        source.set_port(0);
+        if !paths
+            .iter()
+            .any(|p: &Path| p.source == source && p.destination == destination)
+        {
+            paths.push(Path {
+                source,
+                destination,
+                delay,
+            });
         }
+    };
+    let mut delay = Duration::ZERO;
+    for &address in &invite.addresses {
+        for (source, destination) in same_link_paths(entries, address) {
+            add(source, destination, Duration::ZERO);
+            delay = DIRECT_HEAD_START;
+        }
+    }
+    if invite.routed {
+        for &address in &invite.addresses {
+            if !link_local(address.ip()) {
+                if let Some(source) = route(address) {
+                    add(source, address, delay);
+                }
+            }
+        }
+    }
+    paths
+}
+
+pub async fn connect(invite: &Invite) -> Result<(Endpoint, Connection), String> {
+    let mut attempts = tokio::task::JoinSet::new();
+    for path in connection_paths(invite, &local_interfaces(), route_source) {
+        let pin = invite.fingerprint;
+        attempts.spawn(async move {
+            if !path.delay.is_zero() {
+                tokio::time::sleep(path.delay).await;
+            }
+            connect_path(pin, path.source, path.destination).await
+        });
     }
     if attempts.is_empty() {
         let addresses = invite
@@ -684,6 +728,9 @@ async fn connect_path(
 
 #[derive(Deserialize, Serialize)]
 pub struct Request {
+    // Only send the Ethernet-specific reply to peers that understand it.
+    #[serde(default)]
+    pub ethernet_hint: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routing: Option<u8>,
     pub token: [u8; 32],
@@ -692,6 +739,7 @@ pub struct Request {
 
 #[derive(Deserialize, Serialize)]
 pub enum Reply {
+    PairedEthernet(String),
     Paired(String),
     Waiting,
     Accepted,
@@ -748,6 +796,47 @@ mod tests {
             socket,
             prefix,
         }
+    }
+
+    #[test]
+    fn direct_paths_win_even_when_an_off_link_address_comes_first() {
+        let source = v4([10, 0, 0, 2]);
+        let direct = v4([10, 0, 0, 3]);
+        let routed = v4([10, 1, 0, 4]);
+        let invite = Invite {
+            addresses: vec![routed, direct],
+            routed: true,
+            fingerprint: [7; 32],
+            token: [8; 32],
+        };
+        let entries = [entry("Wi-Fi", source, 24), entry("Wi-Fi", source, 24)];
+        let probe = |_| Some(SocketAddr::new(source.ip(), 49500));
+        let paths = connection_paths(&invite, &entries, probe);
+        assert_eq!(paths.len(), 2);
+        assert_eq!(paths[0].destination, direct);
+        assert_eq!(paths[0].delay, Duration::ZERO);
+        assert_eq!(paths[1].destination, routed);
+        assert_eq!(paths[1].delay, DIRECT_HEAD_START);
+
+        let paths = connection_paths(&invite, &[], probe);
+        assert_eq!(paths.len(), 2);
+        assert!(paths.iter().all(|p| p.delay.is_zero()));
+        assert!(connection_paths(&invite, &[], |_| None).is_empty());
+    }
+
+    #[test]
+    fn only_explicitly_routed_non_link_local_addresses_can_use_fallback() {
+        let mut invite = Invite {
+            addresses: vec![v4([10, 2, 0, 1])],
+            routed: false,
+            fingerprint: [7; 32],
+            token: [8; 32],
+        };
+        let no_probe = |_| panic!("restricted invite triggered a route probe");
+        assert!(connection_paths(&invite, &[], no_probe).is_empty());
+        invite.routed = true;
+        invite.addresses = vec![v4([169, 254, 0, 1]), "[fe80::1]:53772".parse().unwrap()];
+        assert!(connection_paths(&invite, &[], no_probe).is_empty());
     }
 
     #[test]
@@ -952,6 +1041,7 @@ mod tests {
         write(
             &mut send,
             &Request {
+                ethernet_hint: false,
                 routing: None,
                 token: invite.token,
                 name: "Test".into(),

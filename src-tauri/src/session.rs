@@ -2,7 +2,7 @@ use std::{
     array,
     net::SocketAddr,
     sync::{
-        atomic::{AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
         Arc, Mutex,
     },
     time::Duration,
@@ -62,7 +62,7 @@ enum Role {
 struct Host {
     state: Mutex<HostState>,
     slots: Arc<Slots>,
-    direct: bool,
+    direct: AtomicBool,
     router: Router,
     name: String,
     speaker_worker: tokio::sync::Mutex<bool>,
@@ -174,7 +174,7 @@ impl Host {
         Self {
             state: Mutex::new(HostState::default()),
             slots: Arc::new(array::from_fn(|_| Default::default())),
-            direct,
+            direct: AtomicBool::new(direct),
             router: Router::default(),
             name: std::env::var("COMPUTERNAME")
                 .or_else(|_| std::env::var("HOSTNAME"))
@@ -345,7 +345,7 @@ fn get_state(app: State<'_, App>) -> Snapshot {
                             id: source.id.to_string(),
                             name: source.name.clone(),
                             kind: source.kind,
-                            status: if source.pipe.active.load(Relaxed) {
+                            status: if source.pipe.flowing() {
                                 "connected"
                             } else {
                                 "checking"
@@ -373,7 +373,9 @@ fn get_state(app: State<'_, App>) -> Snapshot {
 #[serde(rename_all = "camelCase")]
 struct Devices {
     microphones: Vec<audio::Input>,
-    microphone_ready: bool,
+    microphone_feed: Option<audio::Feed>,
+    windows: bool,
+    output_name: Option<String>,
     interfaces: Vec<network::Interface>,
     inputs: Vec<audio::Input>,
 }
@@ -382,7 +384,9 @@ struct Devices {
 async fn get_devices() -> Result<Devices, String> {
     tokio::task::spawn_blocking(|| Devices {
         microphones: audio::microphones().unwrap_or_default(),
-        microphone_ready: audio::microphone_ready(),
+        microphone_feed: audio::available_feed(),
+        windows: cfg!(windows),
+        output_name: audio::output_name(),
         interfaces: network::interfaces(),
         inputs: audio::inputs().unwrap_or_default(),
     })
@@ -590,10 +594,12 @@ async fn receive_sender(
         return;
     }
     if pairing {
-        if network::write(&mut send, &Reply::Paired(host.name.clone()))
-            .await
-            .is_ok()
-        {
+        let paired = if request.ethernet_hint && host.direct.load(Relaxed) {
+            Reply::PairedEthernet(host.name.clone())
+        } else {
+            Reply::Paired(host.name.clone())
+        };
+        if network::write(&mut send, &paired).await.is_ok() {
             let _ = routes::serve(host, id, name, conn, send, recv, stop, true).await;
         }
         return;
@@ -602,7 +608,7 @@ async fn receive_sender(
         reject(&mut send, error).await;
         return;
     }
-    let pipe = Arc::new(SourcePipe::new(id, host.direct));
+    let pipe = Arc::new(SourcePipe::new(id, host.direct.load(Relaxed)));
     let result = host.add(Source {
         id,
         name,
@@ -671,6 +677,7 @@ async fn run_sender(
         network::write(
             &mut send,
             &Request {
+                ethernet_hint: false,
                 routing: None,
                 token: invite.token,
                 name,
@@ -709,15 +716,18 @@ async fn run_sender(
     app.update(id, Some("checking"), None);
     let report_app = app.clone();
     let capture_stop = stop.child_token();
-    let mut capture = capture::start(capture_stop.clone(), move |status| {
-        if status == "ready" {
-            report_app.update(id, Some("streaming"), None);
-        } else {
-            report_app.update(id, Some("checking"), Some(status.to_owned()));
-        }
-    })?;
-    let mut interval = tokio::time::interval(Duration::from_millis(2));
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut capture = capture::start(
+        #[cfg(windows)]
+        None,
+        capture_stop.clone(),
+        move |status| {
+            if status == "ready" {
+                report_app.update(id, Some("streaming"), None);
+            } else {
+                report_app.update(id, Some("checking"), Some(status.to_owned()));
+            }
+        },
+    )?;
     let result = loop {
         tokio::select! {
             biased;
@@ -727,14 +737,9 @@ async fn run_sender(
                 return result.unwrap_or_else(|_| Err("The audio capture worker stopped unexpectedly.".into()));
             }
             _ = conn.closed() => break Err("The speaker laptop disconnected.".into()),
-            _ = interval.tick() => {
-                for _ in 0..capture.packets.capacity() {
-                    let Some(packet) = capture.packets.pop() else { break; };
-                    if let Err(error) = conn.send_datagram(bytes::Bytes::copy_from_slice(&packet.encode())) {
-                        if !matches!(error, quinn::SendDatagramError::ConnectionLost(_)) {
-                            break;
-                        }
-                    }
+            packet = capture.packets.next() => {
+                if let Err(error) = conn.send_datagram(bytes::Bytes::copy_from_slice(&packet.encode())) {
+                    break Err(error.to_string());
                 }
             }
         }
@@ -766,6 +771,7 @@ fn start_pair(app: State<'_, App>, invite: String, name: String) -> Result<(), S
             network::write(
                 &mut send,
                 &Request {
+                    ethernet_hint: true,
                     routing: Some(1),
                     token: invite.token,
                     name,
@@ -781,6 +787,10 @@ fn start_pair(app: State<'_, App>, invite: String, name: String) -> Result<(), S
             }
             app.update(id, Some("waiting"), None);
             match network::read::<Reply>(&mut recv).await? {
+                Reply::PairedEthernet(name) if network::valid_name(&name) => {
+                    host.direct.store(true, Relaxed);
+                    Ok((endpoint, conn, send, recv, name))
+                }
                 Reply::Paired(name) if network::valid_name(&name) => Ok((endpoint, conn, send, recv, name)),
                 Reply::Rejected(error) => Err(error),
                 _ => Err("Update SpeakUp on the host for microphone and speaker routes, or use legacy speaker sharing.".into()),
@@ -1026,6 +1036,7 @@ mod tests {
         network::write(
             &mut send,
             &Request {
+                ethernet_hint: false,
                 routing: None,
                 token: invite.token,
                 name: "Laptop".into(),
@@ -1064,6 +1075,7 @@ mod tests {
         network::write(
             &mut send,
             &Request {
+                ethernet_hint: false,
                 routing: None,
                 token: invite.token,
                 name: "Laptop".into(),

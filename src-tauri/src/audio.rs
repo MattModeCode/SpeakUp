@@ -1,7 +1,7 @@
 use std::{
     array,
     sync::{
-        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
         Arc, Mutex,
     },
     thread,
@@ -33,6 +33,13 @@ pub struct Packet {
 }
 
 impl Packet {
+    pub fn peak(&self) -> f32 {
+        self.frames
+            .iter()
+            .flatten()
+            .fold(0.0_f32, |peak, s| peak.max(s.abs()))
+    }
+
     pub fn encode(&self) -> [u8; WIRE_BYTES] {
         let mut bytes = [0; WIRE_BYTES];
         bytes[..4].copy_from_slice(&self.sequence.to_be_bytes());
@@ -130,34 +137,49 @@ pub struct SourcePipe {
     pub volume: AtomicU32,
     pub muted: AtomicBool,
     pub level: AtomicU32,
-    pub active: AtomicBool,
+    created: Instant,
+    last_packet_ms: AtomicU64,
     pub buffer_ms: AtomicU32,
     pub drops: AtomicU32,
     initial: usize,
-    min: usize,
     max: usize,
 }
 
 impl SourcePipe {
     pub fn new(id: u64, direct: bool) -> Self {
-        let initial = if direct { 2 } else { 4 };
+        let initial = if direct { 1 } else { 2 };
         Self {
             id,
             queue: ArrayQueue::new(16),
             volume: AtomicU32::new(100),
             muted: AtomicBool::new(false),
             level: AtomicU32::new(0),
-            active: AtomicBool::new(false),
+            created: Instant::now(),
+            last_packet_ms: AtomicU64::new(0),
             buffer_ms: AtomicU32::new((initial * 5) as u32),
             drops: AtomicU32::new(0),
             initial,
-            min: initial,
             max: if direct { 5 } else { 12 },
         }
     }
 
+    #[cfg(test)]
+    pub fn test_sequence(&self) -> Option<u32> {
+        self.queue.pop().map(|p| p.sequence)
+    }
+
+    pub fn mark_packet(&self) {
+        self.last_packet_ms
+            .store(self.created.elapsed().as_millis() as u64 + 1, Relaxed);
+    }
+
+    pub fn flowing(&self) -> bool {
+        let last = self.last_packet_ms.load(Relaxed);
+        last != 0 && (self.created.elapsed().as_millis() as u64 + 1).saturating_sub(last) < 500
+    }
+
     pub fn push(&self, packet: Packet) {
-        self.active.store(true, Relaxed);
+        self.mark_packet();
         if self.queue.force_push(packet).is_some() {
             self.drops.fetch_add(1, Relaxed);
         }
@@ -175,7 +197,13 @@ struct Playout {
     frame: usize,
     target: usize,
     good: usize,
-    missing: usize,
+    floor: usize,
+    // Replay the previous 5 ms once on loss, fading into and out of concealment.
+    concealing: bool,
+    refilling: bool,
+    last: Stereo,
+    blend_from: Stereo,
+    blend: usize,
     current: Stereo,
     next: Stereo,
     position: f64,
@@ -195,7 +223,12 @@ impl Playout {
             frame: FRAMES,
             target: 2,
             good: 0,
-            missing: 0,
+            floor: 1,
+            concealing: false,
+            refilling: false,
+            last: SILENCE,
+            blend_from: SILENCE,
+            blend: 0,
             current: SILENCE,
             next: SILENCE,
             position: 0.0,
@@ -205,12 +238,22 @@ impl Playout {
         }
     }
 
-    fn receive(&mut self, source: &SourcePipe, output_rate: u32) {
+    fn receive(&mut self, source: &SourcePipe, output_rate: u32, frames: usize) {
         if self.source != source.id {
             *self = Self::new();
             self.source = source.id;
             self.target = source.initial;
         }
+        // A 512-frame hardware callback consumes more than two wire packets.
+        // Wait for the entire block before starting either output device.
+        let callback = frames.max(1) * RATE as usize;
+        let packet = output_rate as usize * FRAMES;
+        let block = callback.div_ceil(packet);
+        // If the two clocks don't divide evenly, a partially consumed
+        // packet may run out before the next callback can drain the queue.
+        let margin = usize::from(callback % packet != 0 && packet % callback != 0);
+        self.floor = (block + margin + source.initial - 1).min(JITTER_SLOTS / 2);
+        self.target = self.target.max(self.floor);
         for _ in 0..source.queue.capacity() {
             let Some(packet) = source.queue.pop() else {
                 break;
@@ -225,26 +268,56 @@ impl Playout {
                 expected = packet.sequence;
                 self.expected = Some(expected);
             }
-            if packet.sequence.wrapping_sub(expected) as usize >= JITTER_SLOTS {
+            let distance = packet.sequence.wrapping_sub(expected) as usize;
+            if distance >= JITTER_SLOTS {
+                source.drops.fetch_add(distance as u32, Relaxed);
                 self.slots.fill_with(|| None);
                 self.expected = Some(packet.sequence);
                 self.playing = false;
                 self.packet = None;
                 self.frame = FRAMES;
-                self.current = SILENCE;
-                self.next = SILENCE;
+                self.refilling = false;
+                self.start_blend();
             }
             let i = packet.sequence as usize % JITTER_SLOTS;
             self.slots[i] = Some(packet);
         }
-        let queued = self.slots.iter().filter(|packet| packet.is_some()).count();
+        // Skip stale audio after a scheduling stall instead of spending seconds
+        // draining the backlog through the much smaller clock correction.
+        if let Some(expected) = self.expected {
+            let span = self
+                .slots
+                .iter()
+                .flatten()
+                .map(|p| p.sequence.wrapping_sub(expected) as usize + 1)
+                .max()
+                .unwrap_or(0);
+            if span > self.target + self.floor.max(4) {
+                let skip = span - self.target;
+                for offset in 0..skip {
+                    self.slots[expected.wrapping_add(offset as u32) as usize % JITTER_SLOTS] = None;
+                }
+                self.expected = Some(expected.wrapping_add(skip as u32));
+                source.drops.fetch_add(skip as u32, Relaxed);
+                self.frame = FRAMES;
+                self.refilling = false;
+                self.start_blend();
+            }
+        }
+        let queued = self.slots.iter().flatten().count();
         if !self.playing && queued >= self.target {
             self.playing = true;
         }
-        // Nudge playout according to queue fill so independent audio clocks do not drift.
-        let correction = ((queued as f64 - self.target as f64) * 0.0008).clamp(-0.006, 0.006);
+        // Include partial packets so small callbacks don't spuriously slow playback.
+        let fill = queued as f64 + (FRAMES - self.frame) as f64 / FRAMES as f64;
+        let correction = ((fill - self.target as f64) * 0.0008).clamp(-0.006, 0.006);
         self.ratio = f64::from(RATE) / f64::from(output_rate) * (1.0 + correction);
         self.peak = 0.0;
+    }
+
+    fn start_blend(&mut self) {
+        self.blend_from = self.last;
+        self.blend = RATE as usize / 1000;
     }
 
     fn pop_frame(&mut self, source: &SourcePipe) -> Stereo {
@@ -256,38 +329,59 @@ impl Playout {
                 return SILENCE;
             };
             self.expected = Some(sequence.wrapping_add(1));
-            self.packet = self.slots[sequence as usize % JITTER_SLOTS].take();
             self.frame = 0;
-            if self.packet.is_some() {
-                self.missing = 0;
+            let next = self.slots[sequence as usize % JITTER_SLOTS].take();
+            if next.is_some() {
+                if self.concealing {
+                    self.start_blend();
+                }
+                self.concealing = false;
+                self.packet = next;
                 self.good += 1;
                 if self.good >= 2_000 {
-                    self.target = self.target.saturating_sub(1).max(source.min);
+                    self.target = self.target.saturating_sub(1).max(self.floor);
                     self.good = 0;
                 }
             } else {
                 source.drops.fetch_add(1, Relaxed);
-                self.missing += 1;
                 self.good = 0;
-                if self.missing == 2 {
-                    self.target = (self.target + 1).min(source.max);
+                if self.concealing {
+                    self.packet = None;
                 }
-                if self.missing >= 3 {
-                    self.playing = false;
+                self.concealing = true;
+                self.start_blend();
+                // A hole with later packets already present is loss. An empty
+                // queue needs a real refill, not just a larger reported target.
+                if self.slots.iter().all(Option::is_none) {
+                    self.target = (self.target + 1).min(source.max.max(self.floor));
                     self.expected = None;
-                    self.slots.fill_with(|| None);
-                    self.frame = FRAMES;
-                    self.missing = 0;
-                    return SILENCE;
+                    self.refilling = true;
                 }
             }
         }
-        let result = self
+        let mut result = self
             .packet
             .as_ref()
-            .map(|packet| packet.frames[self.frame])
+            .map(|p| p.frames[self.frame])
             .unwrap_or(SILENCE);
+        if self.concealing {
+            let gain = (FRAMES - 1 - self.frame) as f32 / FRAMES as f32;
+            result = result.map(|sample| sample * gain);
+        }
+        if self.blend > 0 {
+            self.blend -= 1;
+            result = interpolate(
+                self.blend_from,
+                result,
+                1.0 - self.blend as f32 / (RATE / 1000) as f32,
+            );
+        }
+        self.last = result;
         self.frame += 1;
+        if self.frame == FRAMES && self.refilling {
+            self.refilling = false;
+            self.playing = self.slots.iter().flatten().count() >= self.target;
+        }
         result
     }
 
@@ -356,7 +450,7 @@ fn is_virtual_microphone(device: &cpal::Device) -> bool {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        is_windows_endpoint(device, MICROPHONE_NAME)
+        is_windows_endpoint(device, MICROPHONE_NAME) || is_cable(device, "CABLE Output")
     }
 }
 
@@ -382,6 +476,37 @@ fn is_windows_endpoint(device: &cpal::Device, target: &str) -> bool {
             .flatten()
             .chain(description.extended().iter().map(String::as_str));
         is_speakup_endpoint(names, target)
+    })
+}
+
+// A virtual cable reverses the app-facing naming. We play into Input,
+// and the recording app opens Output. Require the vendor and direction.
+#[cfg(any(not(target_os = "macos"), test))]
+fn cable_endpoint<'a>(names: impl IntoIterator<Item = &'a str>, target: &str) -> bool {
+    let adapter = "VB-Audio Virtual Cable";
+    let full = format!("{target} ({adapter})");
+    let mut endpoint = false;
+    let mut vendor = false;
+    for name in names {
+        if name == full {
+            return true;
+        }
+        vendor |= name == adapter;
+        endpoint |= name == target;
+    }
+    vendor && endpoint
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_cable(device: &cpal::Device, target: &str) -> bool {
+    device.description().is_ok_and(|description| {
+        cable_endpoint(
+            [Some(description.name()), description.driver()]
+                .into_iter()
+                .flatten()
+                .chain(description.extended().iter().map(String::as_str)),
+            target,
+        )
     })
 }
 
@@ -414,6 +539,13 @@ fn input_devices(min_channels: u16) -> Result<Vec<Input>, String> {
         .collect())
 }
 
+pub fn output_name() -> Option<String> {
+    cpal::default_host()
+        .default_output_device()
+        .filter(|device| !is_microphone_feed(device))
+        .map(|device| device_name(&device))
+}
+
 fn device_name(device: &cpal::Device) -> String {
     device
         .description()
@@ -438,7 +570,10 @@ pub async fn open_wired(
                 .map_err(|e| e.to_string())
                 .and_then(|mut devices| {
                     devices
-                        .find(|device| device.id().is_ok_and(|id| id.to_string() == device_id))
+                        .find(|device| {
+                            !is_virtual_microphone(device)
+                                && device.id().is_ok_and(|id| id.to_string() == device_id)
+                        })
                         .ok_or_else(|| "The selected input is no longer available.".to_owned())
                 })
                 .and_then(|device| {
@@ -474,7 +609,7 @@ pub fn start_microphone(
     device_id: Option<String>,
     stop: CancellationToken,
 ) -> Result<crate::capture::Capture, String> {
-    let packets = Arc::new(ArrayQueue::new(8));
+    let packets = Arc::new(crate::capture::PacketQueue::new());
     let queue = packets.clone();
     let (done, ended) = oneshot::channel();
     thread::Builder::new()
@@ -500,7 +635,7 @@ pub fn start_microphone(
                     &device,
                     None,
                     move |packet| {
-                        queue.force_push(packet);
+                        queue.push(packet);
                     },
                     fault.clone(),
                 )
@@ -581,14 +716,14 @@ where
     )
 }
 
-fn microphone_feed() -> Option<cpal::Device> {
-    cpal::default_host()
-        .output_devices()
-        .ok()?
-        .find(is_microphone_feed)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Feed {
+    SpeakUp,
+    Cable,
 }
 
-fn is_microphone_feed(device: &cpal::Device) -> bool {
+fn is_speakup_feed(device: &cpal::Device) -> bool {
     #[cfg(target_os = "macos")]
     {
         is_virtual_microphone(device)
@@ -599,11 +734,44 @@ fn is_microphone_feed(device: &cpal::Device) -> bool {
     }
 }
 
-pub fn microphone_ready() -> bool {
-    microphone_feed().is_some()
+fn is_microphone_feed(device: &cpal::Device) -> bool {
+    #[cfg(not(target_os = "macos"))]
+    if is_cable(device, "CABLE Input") {
+        return true;
+    }
+    is_speakup_feed(device)
+}
+
+fn microphone_feed(feed: Feed) -> Option<cpal::Device> {
+    let host = cpal::default_host();
+    let mut inputs = host.input_devices().ok()?;
+    let mut outputs = host.output_devices().ok()?;
+    match feed {
+        Feed::SpeakUp => {
+            #[cfg(target_os = "macos")]
+            inputs.find(is_virtual_microphone)?;
+            #[cfg(not(target_os = "macos"))]
+            inputs.find(|device| is_windows_endpoint(device, MICROPHONE_NAME))?;
+            outputs.find(is_speakup_feed)
+        }
+        #[cfg(not(target_os = "macos"))]
+        Feed::Cable => {
+            inputs.find(|device| is_cable(device, "CABLE Output"))?;
+            outputs.find(|device| is_cable(device, "CABLE Input"))
+        }
+        #[cfg(target_os = "macos")]
+        Feed::Cable => None,
+    }
+}
+
+pub fn available_feed() -> Option<Feed> {
+    [Feed::SpeakUp, Feed::Cable]
+        .into_iter()
+        .find(|&feed| microphone_feed(feed).is_some())
 }
 
 pub async fn start_microphone_output(
+    feed: Feed,
     slots: Arc<Slots>,
     stop: CancellationToken,
 ) -> Result<oneshot::Receiver<String>, String> {
@@ -613,10 +781,8 @@ pub async fn start_microphone_output(
         .name("speakup-mic-mix".into())
         .spawn(move || {
             let fault = Arc::new(Mutex::new(None));
-            let stream = microphone_feed()
-                .ok_or_else(|| {
-                    format!("Install {MICROPHONE_NAME} on this computer to receive microphones.")
-                })
+            let stream = microphone_feed(feed)
+                .ok_or_else(|| format!("The selected microphone input is unavailable. Refresh devices or install {MICROPHONE_NAME}."))
                 .and_then(|device| open_output(&device, slots, fault.clone()));
             match stream {
                 Ok(_stream) => {
@@ -755,7 +921,7 @@ fn output_stream<T: SizedSample + FromSample<f32>>(
             let mut gains = [0.0; SOURCES];
             for (i, source) in sources.iter().enumerate() {
                 if let Some(source) = source.as_ref() {
-                    players[i].receive(source, rate);
+                    players[i].receive(source, rate, output.len() / channels);
                     if !source.muted.load(Relaxed) {
                         gains[i] = source.volume.load(Relaxed) as f32 / 100.0;
                     }
@@ -812,6 +978,39 @@ mod tests {
     }
 
     #[test]
+    fn flow_expires_and_resumes_with_new_audio() {
+        let mut pipe = SourcePipe::new(42, false);
+        assert!(!pipe.flowing());
+        pipe.mark_packet();
+        assert!(pipe.flowing());
+        pipe.created -= Duration::from_secs(1);
+        assert!(!pipe.flowing());
+        pipe.mark_packet();
+        assert!(pipe.flowing());
+    }
+
+    #[test]
+    fn virtual_cable_requires_matching_vendor_and_direction() {
+        assert!(cable_endpoint(
+            ["CABLE Input (VB-Audio Virtual Cable)"],
+            "CABLE Input"
+        ));
+        assert!(cable_endpoint(
+            ["CABLE Output", "VB-Audio Virtual Cable"],
+            "CABLE Output"
+        ));
+        assert!(!cable_endpoint(
+            ["CABLE Output", "VB-Audio Virtual Cable"],
+            "CABLE Input"
+        ));
+        assert!(!cable_endpoint(["CABLE Input", "USB Audio"], "CABLE Input"));
+        assert!(!cable_endpoint(
+            ["Speakers", "VB-Audio Virtual Cable"],
+            "CABLE Input"
+        ));
+    }
+
+    #[test]
     fn limiter_prevents_clipping_without_changing_stereo_balance() {
         let mut limiter = MixLimiter::new(RATE);
         assert_eq!(limiter.apply([0.8, -0.4]), [0.8, -0.4]);
@@ -851,14 +1050,181 @@ mod tests {
         };
         source.push(packet(5, 0.5));
         source.push(packet(4, 0.4));
-        playout.receive(&source, RATE);
+        playout.receive(&source, RATE, FRAMES);
         for _ in 0..FRAMES {
             assert_eq!(playout.pop_frame(&source), [0.4; 2]);
         }
         for _ in 0..FRAMES {
             assert_eq!(playout.pop_frame(&source), [0.5; 2]);
         }
-        assert_eq!(playout.pop_frame(&source), SILENCE);
+        assert!(playout.pop_frame(&source)[0] > 0.49);
         assert_eq!(source.drops.load(Relaxed), 1);
+    }
+
+    fn tone(sequence: u32) -> Packet {
+        Packet {
+            sequence,
+            frames: [[0.5, -0.5]; FRAMES],
+        }
+    }
+
+    #[test]
+    fn steady_packet_clock_survives_common_output_blocks() {
+        for (rate, block) in [
+            (48_000, 128),
+            (48_000, 240),
+            (48_000, 480),
+            (48_000, 512),
+            (44_100, 256),
+        ] {
+            for direct in [true, false] {
+                let source = SourcePipe::new(1, direct);
+                let mut player = Playout::new();
+                let mut sent = 0;
+                for callback in 0..500 {
+                    let due = callback * block * RATE as usize / (rate as usize * FRAMES);
+                    while sent <= due {
+                        source.push(tone(sent as u32));
+                        sent += 1;
+                    }
+                    player.receive(&source, rate, block);
+                    for _ in 0..block {
+                        let [left, right] = player.render(&source, 1.0);
+                        if callback > 20 {
+                            assert!(
+                                left > 0.48 && right < -0.48,
+                                "{rate} {block} {direct} {callback}"
+                            );
+                        }
+                    }
+                }
+                assert_eq!(source.drops.load(Relaxed), 0, "{rate} {block} {direct}");
+            }
+        }
+    }
+
+    #[test]
+    fn one_packet_of_jitter_across_wrap_preserves_continuous_playback() {
+        let source = SourcePipe::new(1, false);
+        let mut player = Playout::new();
+        for sequence in [0, u32::MAX] {
+            source.push(tone(sequence));
+        }
+        for tick in 0..100 {
+            if tick > 0 && tick % 2 == 0 {
+                source.push(tone(tick));
+                source.push(tone(tick - 1));
+            }
+            player.receive(&source, RATE, FRAMES);
+            for _ in 0..FRAMES {
+                assert_eq!(player.pop_frame(&source), [0.5, -0.5]);
+            }
+        }
+        assert_eq!(source.drops.load(Relaxed), 0);
+    }
+
+    #[test]
+    fn isolated_loss_fades_out_then_back_in_without_rebuffering() {
+        let source = SourcePipe::new(1, false);
+        let mut player = Playout::new();
+        source.push(tone(1));
+        source.push(tone(3));
+        player.receive(&source, RATE, FRAMES);
+        let mut previous = 0.5;
+        for i in 0..3 * FRAMES {
+            let sample = player.pop_frame(&source)[0];
+            assert!((sample - previous).abs() < 0.02);
+            if i == 2 * FRAMES - 1 {
+                assert_eq!(sample, 0.0);
+            }
+            previous = sample;
+        }
+        assert_eq!(previous, 0.5);
+        assert_eq!(source.drops.load(Relaxed), 1);
+        assert_eq!(player.target, 2);
+    }
+
+    #[test]
+    fn prolonged_outage_falls_silent_and_recovers_at_live_edge() {
+        let source = SourcePipe::new(1, true);
+        let mut player = Playout::new();
+        source.push(tone(0));
+        player.receive(&source, RATE, FRAMES);
+        for _ in 0..2 * FRAMES {
+            player.pop_frame(&source);
+        }
+        for _ in 0..30 {
+            player.receive(&source, RATE, FRAMES);
+            for _ in 0..FRAMES {
+                assert_eq!(player.pop_frame(&source), SILENCE);
+            }
+        }
+        assert_eq!(player.target, 2);
+        for sequence in 100..115 {
+            source.push(tone(sequence));
+        }
+        player.receive(&source, RATE, FRAMES);
+        assert_eq!(player.expected, Some(113));
+        for _ in 0..FRAMES {
+            player.pop_frame(&source);
+        }
+        assert_eq!(player.pop_frame(&source), [0.5, -0.5]);
+    }
+
+    #[test]
+    fn packet_arriving_mid_concealment_does_not_bypass_refill() {
+        let source = SourcePipe::new(1, true);
+        let mut player = Playout::new();
+        source.push(tone(0));
+        player.receive(&source, RATE, FRAMES / 2);
+        for _ in 0..FRAMES + FRAMES / 2 {
+            player.pop_frame(&source);
+        }
+        source.push(tone(2));
+        player.receive(&source, RATE, FRAMES / 2);
+        for _ in 0..FRAMES / 2 {
+            player.pop_frame(&source);
+        }
+        player.receive(&source, RATE, FRAMES / 2);
+        assert!(!player.playing);
+        source.push(tone(3));
+        player.receive(&source, RATE, FRAMES / 2);
+        assert!(player.playing);
+    }
+}
+
+#[cfg(test)]
+mod device_tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires an installed virtual microphone"]
+    async fn installed_microphone_opens_and_renders_silence() {
+        let feed = available_feed().expect("No virtual microphone pair found");
+        let slots: Arc<Slots> = Arc::new(array::from_fn(|_| Default::default()));
+        let pipe = Arc::new(SourcePipe::new(1, false));
+        slots[0].store(Some(pipe.clone()));
+        let stop = CancellationToken::new();
+        let _guard = stop.clone().drop_guard();
+        let mut ended = start_microphone_output(feed, slots, stop.clone())
+            .await
+            .unwrap();
+        for sequence in 0..100 {
+            pipe.push(Packet {
+                sequence,
+                frames: [SILENCE; FRAMES],
+            });
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(ended.try_recv().is_err());
+        assert!(
+            pipe.queue.len() < pipe.queue.capacity(),
+            "no render callbacks"
+        );
+        stop.cancel();
+        assert!(tokio::time::timeout(Duration::from_secs(2), ended)
+            .await
+            .unwrap()
+            .is_err());
     }
 }

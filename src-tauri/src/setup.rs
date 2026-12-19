@@ -52,14 +52,20 @@ fn launch_setup(resources: &std::path::Path) -> Result<(), String> {
     let arguments: Vec<u16> = "install\0".encode_utf16().collect();
     let result = unsafe {
         ShellExecuteW(
-            std::ptr::null_mut(), operation.as_ptr(), path.as_ptr(), arguments.as_ptr(),
-            std::ptr::null(), 1,
+            std::ptr::null_mut(),
+            operation.as_ptr(),
+            path.as_ptr(),
+            arguments.as_ptr(),
+            std::ptr::null(),
+            1,
         )
     };
     if result > 32 {
         Ok(())
     } else {
-        Err(format!("Windows did not launch microphone setup (error {result})."))
+        Err(format!(
+            "Windows did not launch microphone setup (error {result})."
+        ))
     }
 }
 

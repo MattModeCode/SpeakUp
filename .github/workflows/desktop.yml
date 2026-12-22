@@ -65,24 +65,17 @@ jobs:
         run: |
           function Invoke-Setup($action) {
             $setup = Start-Process (Resolve-Path src-tauri/resources/windows-camera/SpeakUpCameraSetup.exe) $action -Wait -PassThru
-            if ($setup.ExitCode) {
-              Get-ChildItem "$env:ProgramFiles/SpeakUp Camera" | Out-Host
-              Get-ItemProperty HKLM:/Software/Classes/CLSID/*/InprocServer32 -ErrorAction Ignore | Where-Object '(default)' -like '*SpeakUp*' | Out-Host
-              Get-ItemProperty HKCU:/Software/SpeakUp/Camera -ErrorAction Ignore | Out-Host
-              Get-Service FrameServer, FrameServerMonitor, camsvc -ErrorAction Ignore | Out-Host
-              throw ('Camera setup {0} failed with 0x{1:X8}' -f $action, $setup.ExitCode)
-            }
+            if ($setup.ExitCode) { throw ('Camera setup {0} failed with 0x{1:X8}' -f $action, $setup.ExitCode) }
           }
           function Test-Camera($phase) {
             & .\receiver_test.exe src-tauri/native/tests/mac-red.jpg installed
             if ($LASTEXITCODE) { throw "Webcam test failed after $phase" }
           }
-          # Server images turn camera access off. Allow it on this disposable runner, as Windows 11 does.
+          # The runner has no camera consent for desktop apps, so Windows refuses to register the camera.
           foreach ($hive in 'HKLM:', 'HKCU:') {
             $consent = "$hive/Software/Microsoft/Windows/CurrentVersion/CapabilityAccessManager/ConsentStore/webcam"
             foreach ($key in $consent, "$consent/NonPackaged") {
               if (!(Test-Path $key)) { New-Item -Force $key | Out-Null }
-              Write-Host "$key was '$((Get-ItemProperty $key).Value)'"
               Set-ItemProperty $key Value Allow
             }
           }

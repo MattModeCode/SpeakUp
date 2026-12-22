@@ -6,16 +6,14 @@
 // decoding, camera capture, networking or file input in the service.
 class SimpleFrameGenerator {
     speakup::Mapping channel;
+    std::wstring publisher;
+    GUID id{};
     ULONGLONG previous = 0;
-public:
-    HRESULT Connect(IMFAttributes* activation) noexcept try {
-        wchar_t sid[192]{};
-        GUID id{};
-        RETURN_IF_FAILED(activation->GetString(speakup::ownerKey, sid, ARRAYSIZE(sid), nullptr));
-        RETURN_IF_FAILED(activation->GetGUID(speakup::channelKey, &id));
+
+    HRESULT Open() noexcept try {
         // Validate and canonicalize the SID before including it in an ACL.
         PSID binary = nullptr;
-        RETURN_LAST_ERROR_IF(!ConvertStringSidToSidW(sid, &binary));
+        RETURN_LAST_ERROR_IF(!ConvertStringSidToSidW(publisher.c_str(), &binary));
         auto freeSid = wil::scope_exit([&] { LocalFree(binary); });
         LPWSTR canonical = nullptr;
         RETURN_LAST_ERROR_IF(!ConvertSidToStringSidW(binary, &canonical));
@@ -35,13 +33,26 @@ public:
         return channel.attach(section, binary) ? S_OK : E_ACCESSDENIED;
     } catch (...) { return E_FAIL; }
 
+public:
+    // IMFVirtualCamera::Start also activates this source inside the setup process,
+    // where a standard user cannot create global objects. Open the channel only
+    // once an app starts a stream, which runs in Frame Server.
+    HRESULT Connect(IMFAttributes* activation) noexcept try {
+        wchar_t sid[192]{};
+        RETURN_IF_FAILED(activation->GetString(speakup::ownerKey, sid, ARRAYSIZE(sid), nullptr));
+        RETURN_IF_FAILED(activation->GetGUID(speakup::channelKey, &id));
+        publisher = sid;
+        return S_OK;
+    } catch (...) { return E_FAIL; }
+
     HRESULT Initialize(IMFMediaType* type) {
         GUID subtype{};
         UINT w, h;
         RETURN_IF_FAILED(type->GetGUID(MF_MT_SUBTYPE, &subtype));
         RETURN_IF_FAILED(MFGetAttributeSize(type, MF_MT_FRAME_SIZE, &w, &h));
-        return subtype == MFVideoFormat_NV12 && w == speakup::width && h == speakup::height
-            ? S_OK : MF_E_INVALIDMEDIATYPE;
+        if (subtype != MFVideoFormat_NV12 || w != speakup::width || h != speakup::height)
+            return MF_E_INVALIDMEDIATYPE;
+        return channel.frame ? S_OK : Open();
     }
 
     HRESULT CreateFrame(BYTE* out, DWORD length, LONG pitch, ULONG) {

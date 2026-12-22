@@ -1,15 +1,12 @@
 diff --git a/SimpleMediaSource.cpp b/SimpleMediaSource.cpp
-index 3b65b2b..e1f5203 100644
+index 3b65b2b..fda788a 100644
 --- a/SimpleMediaSource.cpp
 +++ b/SimpleMediaSource.cpp
-@@ -26,0 +27,5 @@ namespace winrt::WindowsSample::implementation
-+        // Connect before any stream refers back to this source, so a failure leaks neither.
-+        auto generator = wil::make_unique_nothrow<SimpleFrameGenerator>();
-+        RETURN_IF_NULL_ALLOC(generator);
-+        RETURN_IF_FAILED(generator->Connect(pAttributes));
-+
-@@ -39,0 +45 @@ namespace winrt::WindowsSample::implementation
-+            m_streamList[i]->m_spFrameGenerator = wistd::move(generator);
+@@ -39,0 +40,4 @@ namespace winrt::WindowsSample::implementation
++            auto& generator = m_streamList[i]->m_spFrameGenerator;
++            generator = wil::make_unique_nothrow<SimpleFrameGenerator>();
++            RETURN_IF_NULL_ALLOC(generator);
++            RETURN_IF_FAILED(generator->Connect(pAttributes));
 diff --git a/SimpleMediaStream.cpp b/SimpleMediaStream.cpp
 index 081168c..f075879 100644
 --- a/SimpleMediaStream.cpp

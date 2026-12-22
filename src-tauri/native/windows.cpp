@@ -41,7 +41,11 @@ struct Handle {
     explicit Handle(HANDLE handle = nullptr) : value(handle) {}
     Handle(const Handle&) = delete;
     Handle& operator=(const Handle&) = delete;
-    ~Handle() { if (value) CloseHandle(value); }
+    void reset() {
+        if (value) CloseHandle(value);
+        value = nullptr;
+    }
+    ~Handle() { reset(); }
 };
 
 struct ComApartment {
@@ -260,12 +264,22 @@ public:
                (!changed_.value || WaitForSingleObject(changed_.value, 0) == WAIT_TIMEOUT);
     }
 
+    bool release() { return !process_.value || SetEvent(stop_.value); }
+    bool stopped() const {
+        return !process_.value || WaitForSingleObject(process_.value, 0) == WAIT_OBJECT_0;
+    }
+
     bool finish() {
         if (!process_.value) return true;
-        SetEvent(stop_.value);
+        if (!release()) return false;
         if (WaitForSingleObject(process_.value, 2000) != WAIT_OBJECT_0) return false;
         DWORD code = 0;
-        return GetExitCodeProcess(process_.value, &code) && (code == 0 || code == 1);
+        const bool restored = GetExitCodeProcess(process_.value, &code) && (code == 0 || code == 1);
+        process_.reset();
+        stop_.reset();
+        ready_.reset();
+        changed_.reset();
+        return restored;
     }
 
     ~MuteWatchdog() {
@@ -341,9 +355,10 @@ int run_watchdog() {
 
 using Frames = void (*)(void*, const float*, size_t, unsigned);
 using Stop = int (*)(void*);
+using Receiving = int (*)(void*);
 using Status = void (*)(void*, const char*);
 
-enum class Stage { baseline, muting, verify, streaming };
+enum class Stage { baseline, muting, verify, streaming, duplex };
 
 struct Capture {
     explicit Capture(IAudioClient* audio) : audio_client(audio) {}
@@ -400,7 +415,7 @@ HRESULT drain(IAudioCaptureClient* capture, bool forward, Frames frames, void* c
 }
 
 int run_capture(void* context, Frames frames, Stop stop, Status status,
-                char* error, size_t length, MuteWatchdog& watchdog) {
+                char* error, size_t length, MuteWatchdog& watchdog, Receiving receiving) {
     ComApartment apartment;
     ComPtr<IMMDeviceEnumerator> devices;
     ComPtr<IMMDevice> endpoint;
@@ -467,7 +482,9 @@ int run_capture(void* context, Frames frames, Stop stop, Status status,
     ULONGLONG next_route_check = 0;
     ULONGLONG settle_until = 0;
     unsigned audible_blocks = 0;
-    status(context, "Play audio on this laptop and leave it playing while SpeakUp! checks mute.");
+    if (!receiving(context)) {
+        status(context, "Play audio on this laptop and leave it playing while SpeakUp! checks mute.");
+    }
     while (!stop(context)) {
         const auto now = GetTickCount64();
         if (now >= next_route_check) {
@@ -484,7 +501,31 @@ int run_capture(void* context, Frames frames, Stop stop, Status status,
             }
         }
 
-        if (stage != Stage::baseline && !watchdog.healthy()) {
+        // Endpoint mute would silence our return stream too. Process loopback
+        // already excludes SpeakUp, so the return stream cannot feed back.
+        // Only the helper may undo a mute, and only if it owns that change.
+        if (stage != Stage::duplex && receiving(context)) {
+            if (!watchdog.release()) {
+                return fail(error, length, "Windows could not restore playback for two-way audio.");
+            }
+            stage = Stage::duplex;
+            deadline = now + 2000;
+            status(context, "ready");
+        }
+        if (stage == Stage::duplex) {
+            // Keep local playback available for the rest of this send.
+            // Re-running mute preflight when the return closes would drop
+            // audio and time out if the user happened to be silent.
+            if (watchdog.stopped()) {
+                if (!watchdog.finish()) {
+                    return fail(error, length, "Check the Windows output. Volume restoration failed.");
+                }
+            } else if (now >= deadline) {
+                return fail(error, length, "Windows timed out restoring playback.");
+            }
+        }
+
+        if (stage != Stage::baseline && stage != Stage::duplex && !watchdog.healthy()) {
             return fail(error, length, "The Windows mute check was interrupted. Try again or use a wired input.");
         }
         if (stage == Stage::muting && watchdog.ready()) {
@@ -501,7 +542,7 @@ int run_capture(void* context, Frames frames, Stop stop, Status status,
                 return fail(error, length, "The Windows output is no longer muted. Sharing stopped.", result);
             }
         }
-        if (stage != Stage::streaming && now >= deadline) {
+        if (stage != Stage::streaming && stage != Stage::duplex && now >= deadline) {
             if (stage == Stage::baseline) {
                 return fail(error, length, "No audio was captured. Play a continuous sound and try again.");
             }
@@ -512,7 +553,8 @@ int run_capture(void* context, Frames frames, Stop stop, Status status,
             return fail(error, length, "Windows lost the audio capture event.",
                         HRESULT_FROM_WIN32(GetLastError()));
         }
-        result = drain(client.Get(), stage == Stage::streaming, frames, context, audible_blocks);
+        const bool forward = stage == Stage::streaming || stage == Stage::duplex;
+        result = drain(client.Get(), forward, frames, context, audible_blocks);
         if (FAILED(result)) return fail(error, length, "Windows audio capture was interrupted.", result);
 
         if (stage == Stage::baseline && audible_blocks >= 2) {
@@ -536,11 +578,11 @@ int run_capture(void* context, Frames frames, Stop stop, Status status,
 } // namespace
 
 extern "C" int speakup_capture_run(void* context, Frames frames, Stop stop, Status status,
-                                   char* error, size_t error_length) {
+                                   char* error, size_t error_length, Receiving receiving) {
     MuteWatchdog watchdog;
     int result;
     try {
-        result = run_capture(context, frames, stop, status, error, error_length, watchdog);
+        result = run_capture(context, frames, stop, status, error, error_length, watchdog, receiving);
     } catch (...) {
         result = fail(error, error_length, "Windows audio capture stopped unexpectedly.");
     }

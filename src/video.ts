@@ -42,7 +42,8 @@ export function attachPreview(item: HTMLElement, id: string, label: string, webc
   }
   async function update() {
     try {
-      const frame = await invoke<ArrayBuffer>("camera_frame", { id });
+      const data = await invoke<ArrayBuffer | number[]>("camera_frame", { id });
+      const frame = Array.isArray(data) ? new Uint8Array(data) : data;
       if (!frame.byteLength || closed) return clear();
       const image = await createImageBitmap(new Blob([frame], { type: "image/jpeg" }));
       if (!closed) {

@@ -78,11 +78,14 @@ struct Route {
     device_id: Option<String>,
     slot: Option<usize>,
     video: Option<Arc<camera::Video>>,
+    prompt: Option<String>,
     stop: CancellationToken,
 }
 
 #[derive(Serialize)]
 pub(super) struct PeerView {
+    #[serde(rename = "rttMs")]
+    rtt_ms: u128,
     id: String,
     name: String,
     camera: bool,
@@ -91,6 +94,8 @@ pub(super) struct PeerView {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RouteView {
+    flowing: bool,
+    prompt: Option<String>,
     id: String,
     peer_id: String,
     device_id: Option<String>,
@@ -114,9 +119,9 @@ pub(super) struct Book {
 pub(super) struct Router {
     book: Mutex<Book>,
     mic_slots: Arc<Slots>,
-    mic_worker: tokio::sync::Mutex<bool>,
-    // A previous native capture must restore the playback device before a new one takes it.
-    system_capture: tokio::sync::Mutex<()>,
+    mic_worker: tokio::sync::Mutex<Option<audio::Feed>>,
+    #[cfg(test)]
+    test_capture: Mutex<Option<mpsc::UnboundedSender<(u64, Arc<capture::PacketQueue>)>>>,
 }
 
 impl Default for Router {
@@ -125,7 +130,8 @@ impl Default for Router {
             book: Default::default(),
             mic_slots: Arc::new(array::from_fn(|_| Default::default())),
             mic_worker: Default::default(),
-            system_capture: Default::default(),
+            #[cfg(test)]
+            test_capture: Default::default(),
         }
     }
 }
@@ -156,6 +162,7 @@ impl Router {
         }
         view.peers.extend(book.peers.values().map(|p| PeerView {
             id: p.id.to_string(),
+            rtt_ms: p.conn.rtt().as_millis(),
             name: p.name.clone(),
             camera: p.camera.is_some(),
             audio: !cfg!(mobile) && p.camera != Some(network::CameraMode::Mobile),
@@ -163,6 +170,8 @@ impl Router {
         view.routes
             .extend(book.routes.iter().map(|(id, r)| RouteView {
                 id: id.to_string(),
+                flowing: r.pipe.flowing(),
+                prompt: r.prompt.clone(),
                 peer_id: r.peer.to_string(),
                 device_id: if r.direction == Direction::Send && r.kind != Media::Speaker {
                     r.device_id.clone()
@@ -256,19 +265,22 @@ fn reserve(
             .routes
             .values()
             .any(|r| r.kind == kind && r.direction == Direction::Send);
-        let receiving = book
-            .routes
-            .values()
-            .any(|r| r.kind == kind && r.direction == Direction::Receive)
-            || host
-                .state
-                .lock()
-                .unwrap()
-                .sources
-                .iter()
-                .any(Option::is_some);
-        if already_sending || direction == Direction::Send && receiving {
-            return Err("Stop the conflicting speaker route before sharing this device’s full system audio.".into());
+        // Both native capture backends exclude SpeakUp playback. Paired
+        // return audio is safe, but never mix in an unrelated legacy source.
+        if direction == Direction::Send
+            && (already_sending
+                || host
+                    .state
+                    .lock()
+                    .unwrap()
+                    .sources
+                    .iter()
+                    .flatten()
+                    .any(|s| s.kind != "route"))
+        {
+            return Err(
+                "Stop the other system share or wired input before sending system audio.".into(),
+            );
         }
     }
     if direction == Direction::Receive {
@@ -315,9 +327,10 @@ fn reserve(
             direction,
             device_id,
             stop: stop.clone(),
-            pipe: Arc::new(SourcePipe::new(id, host.direct)),
+            pipe: Arc::new(SourcePipe::new(id, host.direct.load(Relaxed))),
             slot: None,
             video: None,
+            prompt: None,
             status: if incoming.is_some() {
                 Status::Approval
             } else {
@@ -421,7 +434,7 @@ fn activate(
     expected: Status,
     device_id: Option<String>,
 ) -> Result<(), String> {
-    let (peer, kind, direction, wire, stop_token, device) = {
+    let (peer, kind, direction, wire, stop_token, device, pipe) = {
         let mut book = host.router.book.lock().unwrap();
         let peer_id = book.routes.get(&id).ok_or("That request ended.")?.peer;
         let peer = book
@@ -450,6 +463,7 @@ fn activate(
             route.wire,
             route.stop.clone(),
             route.device_id.clone(),
+            route.pipe.clone(),
         )
     };
     if expected == Status::Approval {
@@ -470,9 +484,9 @@ fn activate(
                 .send(&peer.conn, wire, device.expect("validated camera"))
                 .await
         } else if direction == Direction::Send {
-            transmit(&host, &peer, wire, kind, device, stop_token).await
+            transmit(&host, &peer, wire, kind, device, stop_token, pipe).await
         } else {
-            open_receiver(&host, id, &peer, kind).await
+            open_receiver(&host, id, &peer, kind, device).await
         };
         if let Err(error) = result {
             stop(&host, id, Some(error));
@@ -481,7 +495,13 @@ fn activate(
     Ok(())
 }
 
-async fn open_receiver(host: &Arc<Host>, id: u64, peer: &Peer, kind: Media) -> Result<(), String> {
+async fn open_receiver(
+    host: &Arc<Host>,
+    id: u64,
+    peer: &Peer,
+    kind: Media,
+    device: Option<String>,
+) -> Result<(), String> {
     if kind == Media::Speaker {
         host.ensure_speakers().await?;
         let book = host.router.book.lock().unwrap();
@@ -497,18 +517,30 @@ async fn open_receiver(host: &Arc<Host>, id: u64, peer: &Peer, kind: Media) -> R
             wired: None,
         });
     }
+    // Never reroute a live mix to another device after a hot plug.
+    let feed = match device.as_deref() {
+        None | Some("speakup") => audio::Feed::SpeakUp,
+        Some("cable") => audio::Feed::Cable,
+        _ => return Err("Unknown virtual microphone.".into()),
+    };
     let mut running = host.router.mic_worker.lock().await;
-    if !*running {
-        let ended =
-            audio::start_microphone_output(host.router.mic_slots.clone(), host.lifetime.clone())
-                .await?;
-        *running = true;
+    if running.is_some_and(|current| current != feed) {
+        return Err("Restart the session to change virtual microphones.".into());
+    }
+    if running.is_none() {
+        let ended = audio::start_microphone_output(
+            feed,
+            host.router.mic_slots.clone(),
+            host.lifetime.clone(),
+        )
+        .await?;
+        *running = Some(feed);
         let weak = Arc::downgrade(host);
         tokio::spawn(async move {
             let result = ended.await;
             if let Some(host) = weak.upgrade() {
                 let mut running = host.router.mic_worker.lock().await;
-                *running = false;
+                *running = None;
                 let ids = host
                     .router
                     .book
@@ -560,10 +592,27 @@ async fn transmit(
     kind: Media,
     device: Option<String>,
     stop: CancellationToken,
+    pipe: Arc<SourcePipe>,
 ) -> Result<(), String> {
+    // A previous session's watchdog must restore the device before reuse.
+    static SYSTEM_CAPTURE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    #[cfg(test)]
+    let test_tx = host.router.test_capture.lock().unwrap().clone();
+    #[cfg(test)]
+    if let Some(tx) = test_tx {
+        let packets = Arc::new(capture::PacketQueue::new());
+        let (done, ended) = oneshot::channel();
+        let token = stop.clone();
+        tokio::spawn(async move {
+            token.cancelled().await;
+            let _ = done.send(Ok(()));
+        });
+        tx.send((wire, packets.clone())).unwrap();
+        return send_packets(peer, wire, stop, pipe, capture::Capture { packets, ended }).await;
+    }
     let _exclusive = if kind == Media::Speaker {
         Some(
-            tokio::select! { _ = stop.cancelled() => return Ok(()), lock = host.router.system_capture.lock() => lock },
+            tokio::select! { _ = stop.cancelled() => return Ok(()), lock = SYSTEM_CAPTURE.lock() => lock },
         )
     } else {
         None
@@ -571,22 +620,41 @@ async fn transmit(
     if stop.is_cancelled() {
         return Ok(());
     }
-    let mut capture = match kind {
+    let capture = match kind {
         Media::Speaker => {
             let weak = Arc::downgrade(host);
-            capture::start(stop.clone(), move |status| {
-                if status != "ready" {
+            let id = peer.id;
+            capture::start(
+                #[cfg(windows)]
+                Some(host.slots.clone()),
+                stop.clone(),
+                move |status| {
                     if let Some(host) = weak.upgrade() {
-                        host.router.message(status.to_string());
+                        let mut book = host.router.book.lock().unwrap();
+                        if let Some(route) = book
+                            .routes
+                            .values_mut()
+                            .find(|r| r.peer == id && r.wire == wire)
+                        {
+                            route.prompt = (status != "ready").then(|| status.to_owned());
+                        }
                     }
-                }
-            })?
+                },
+            )?
         }
         Media::Microphone => audio::start_microphone(device, stop.clone())?,
         Media::Camera => unreachable!("camera uses a separate stream"),
     };
-    let mut tick = tokio::time::interval(Duration::from_millis(2));
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    send_packets(peer, wire, stop, pipe, capture).await
+}
+
+async fn send_packets(
+    peer: &Peer,
+    wire: u64,
+    stop: CancellationToken,
+    pipe: Arc<SourcePipe>,
+    mut capture: capture::Capture,
+) -> Result<(), String> {
     let mut bytes = [0u8; WIRE_BYTES + 8];
     bytes[..8].copy_from_slice(&wire.to_be_bytes());
     let result = loop {
@@ -594,14 +662,14 @@ async fn transmit(
             biased;
             _ = stop.cancelled() => break Ok(()),
             result = &mut capture.ended => return result.map_err(|_| "The capture worker stopped.")?.and(Err("Audio capture ended.".into())),
-            _ = tick.tick() => {
-                let mut error = None;
-                for _ in 0..capture.packets.capacity() {
-                    let Some(packet) = capture.packets.pop() else { break };
-                    bytes[8..].copy_from_slice(&packet.encode());
-                    if let Err(e) = peer.conn.send_datagram(bytes::Bytes::copy_from_slice(&bytes)) { error = Some(e.to_string()); break; }
+            packet = capture.packets.next() => {
+                bytes[8..].copy_from_slice(&packet.encode());
+                if let Err(e) = peer.conn.send_datagram(bytes::Bytes::copy_from_slice(&bytes)) {
+                    break Err(e.to_string());
                 }
-                if let Some(error) = error { break Err(error); }
+                pipe.mark_packet();
+                let peak = packet.peak().max(f32::from_bits(pipe.level.load(Relaxed)) * 0.95);
+                pipe.level.store(peak.to_bits(), Relaxed);
             }
         }
     };
@@ -813,6 +881,7 @@ mod tests {
         network::write(
             &mut send,
             &Request {
+                ethernet_hint: false,
                 token,
                 routing: Some(1),
                 camera: None,
@@ -870,7 +939,7 @@ mod tests {
             &Control::Offer {
                 wire: 6,
                 kind: Media::Speaker,
-                direction: Direction::Receive,
+                direction: Direction::Send,
             },
         )
         .await
@@ -879,7 +948,7 @@ mod tests {
             network::read::<Control>(&mut recv).await.unwrap(),
             Control::End { wire: 6, .. }
         ));
-        assert!(!pipe.active.load(Relaxed));
+        assert!(!pipe.flowing());
         assert!(host.router.book.lock().unwrap().routes[&mic].status == Status::Approval);
 
         decide(host.clone(), speakers, true, None).unwrap();
@@ -888,7 +957,7 @@ mod tests {
             Control::Accept(2)
         ));
         conn.send_datagram(bytes::Bytes::from(packet)).unwrap();
-        eventually(|| pipe.active.load(Relaxed)).await;
+        eventually(|| pipe.flowing()).await;
         host.router.set(speakers, 40, true).unwrap();
         assert_eq!(pipe.volume.load(Relaxed), 40);
         assert!(pipe.muted.load(Relaxed));
@@ -936,3 +1005,5 @@ mod tests {
 
 #[cfg(test)]
 mod camera_tests;
+#[cfg(test)]
+mod duplex_test;

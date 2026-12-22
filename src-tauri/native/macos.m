@@ -16,7 +16,7 @@ typedef void (*FramesCallback)(void *, const float *, size_t, unsigned int);
 typedef int (*StopCallback)(void *);
 typedef void (*StatusCallback)(void *, const char *);
 
-enum { capture_buffer_frames = 256, monitor_interval_ms = 75 };
+enum { capture_buffer_frames = 128, monitor_interval_ms = 75 };
 
 typedef struct {
     void *context;
@@ -93,24 +93,26 @@ static bool receive_buffers(TapInput *capture, const AudioBufferList *input) {
     }
 
     if (!atomic_load_explicit(&capture->enabled, memory_order_acquire)) {
-        // Some systems keep the tap clock running with silent data when
-        // system audio recording is denied. Wait for actual playback once.
-        if (!atomic_load_explicit(&capture->confirmed_signal, memory_order_relaxed)) {
-            for (UInt32 buffer = 0; buffer < input->mNumberBuffers; ++buffer) {
-                const AudioBuffer *audio = &input->mBuffers[buffer];
-                const float *samples = audio->mData;
-                const size_t length = audio->mDataByteSize / sizeof(float);
-                for (size_t index = 0; index < length; ++index) {
-                    if (isfinite(samples[index]) && fabsf(samples[index]) > 0.000316f) {
-                        atomic_store_explicit(&capture->confirmed_signal, true, memory_order_relaxed);
-                        return true;
-                    }
+        return true;
+    }
+    // Wait for actual playback. Forward the first audible buffer itself
+    // instead of losing its attack to the 75 ms permission monitor.
+    if (!atomic_load_explicit(&capture->confirmed_signal, memory_order_relaxed)) {
+        for (UInt32 buffer = 0; buffer < input->mNumberBuffers; ++buffer) {
+            const AudioBuffer *audio = &input->mBuffers[buffer];
+            const float *samples = audio->mData;
+            const size_t length = audio->mDataByteSize / sizeof(float);
+            for (size_t index = 0; index < length; ++index) {
+                if (isfinite(samples[index]) && fabsf(samples[index]) > 0.000316f) {
+                    atomic_store_explicit(&capture->confirmed_signal, true, memory_order_relaxed);
+                    goto forward;
                 }
             }
         }
         return true;
     }
 
+forward:
     if (!capture->planar) {
         size_t frames = left->mDataByteSize / (2 * sizeof(float));
         capture->frames(capture->context, left->mData, frames, capture->rate);
@@ -300,6 +302,9 @@ static int run_tap(TapInput *capture, StopCallback should_stop, StatusCallback s
         atomic_store(&capture->confirmed_signal, false);
     }
 
+    // Do not arm forwarding until this process has been excluded.
+    status(capture->context, "armed");
+    atomic_store_explicit(&capture->enabled, true, memory_order_release);
     mach_timebase_info_data_t timebase;
     mach_timebase_info(&timebase);
     double nanoseconds_per_tick = (double)timebase.numer / timebase.denom;
@@ -334,7 +339,6 @@ static int run_tap(TapInput *capture, StopCallback should_stop, StatusCallback s
         captured_recently(capture, &last_count, now, &last_activity);
         if (!ready && atomic_load_explicit(&capture->confirmed_signal, memory_order_relaxed)) {
             status(capture->context, "ready");
-            atomic_store_explicit(&capture->enabled, true, memory_order_release);
             ready = true;
         }
 

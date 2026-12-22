@@ -8,7 +8,7 @@ use std::{
 
 use crossbeam_queue::ArrayQueue;
 use std::sync::Arc;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Notify};
 use tokio_util::sync::CancellationToken;
 
 use crate::audio::Packet;
@@ -24,6 +24,7 @@ extern "C" {
         status: extern "C" fn(*mut c_void, *const c_char),
         error: *mut c_char,
         error_len: usize,
+        #[cfg(windows)] receiving: extern "C" fn(*mut c_void) -> c_int,
     ) -> c_int;
 }
 
@@ -41,11 +42,43 @@ pub fn watchdog() {
     }
 }
 
+/// One capture worker and one sender. A notification is retained even
+/// when the sender is between select calls. Never wait for network capacity.
+pub struct PacketQueue {
+    queue: ArrayQueue<Packet>,
+    ready: Notify,
+}
+
+impl PacketQueue {
+    pub fn new() -> Self {
+        Self {
+            queue: ArrayQueue::new(8),
+            ready: Notify::new(),
+        }
+    }
+
+    pub fn push(&self, packet: Packet) {
+        self.queue.force_push(packet);
+        self.ready.notify_one();
+    }
+
+    pub async fn next(&self) -> Packet {
+        loop {
+            if let Some(packet) = self.queue.pop() {
+                return packet;
+            }
+            self.ready.notified().await;
+        }
+    }
+}
+
 #[cfg(desktop)]
 struct Context {
+    #[cfg(windows)]
+    speakers: Option<Arc<crate::audio::Slots>>,
     stop: CancellationToken,
     report: Box<dyn Fn(&str) + Send + Sync>,
-    queue: Arc<ArrayQueue<Packet>>,
+    queue: Arc<PacketQueue>,
     ready: Arc<AtomicBool>,
     // Only the single native capture callback writes the packetizer.
     packetizer: UnsafeCell<Packetizer>,
@@ -61,9 +94,20 @@ extern "C" fn frames(context: *mut c_void, input: *const f32, count: usize, samp
     let samples = unsafe { slice::from_raw_parts(input, count * 2) };
     for pair in samples.chunks_exact(2) {
         packetizer.push([pair[0], pair[1]], sample_rate, &mut |packet| {
-            context.queue.force_push(packet);
+            context.queue.push(packet);
         });
     }
+}
+
+#[cfg(windows)]
+extern "C" fn receiving(context: *mut c_void) -> c_int {
+    let context = unsafe { &*context.cast::<Context>() };
+    c_int::from(
+        context
+            .speakers
+            .as_ref()
+            .is_some_and(|slots| slots.iter().any(|slot| slot.load().is_some())),
+    )
 }
 
 #[cfg(desktop)]
@@ -76,24 +120,27 @@ extern "C" fn should_stop(context: *mut c_void) -> c_int {
 extern "C" fn status(context: *mut c_void, value: *const c_char) {
     let context = unsafe { &*context.cast::<Context>() };
     if let Ok(value) = unsafe { CStr::from_ptr(value) }.to_str() {
-        if value == "ready" {
+        if matches!(value, "armed" | "ready") {
             context.ready.store(true, Ordering::Release);
         }
-        (context.report)(value);
+        if value != "armed" {
+            (context.report)(value);
+        }
     }
 }
 
 pub struct Capture {
-    pub packets: Arc<ArrayQueue<Packet>>,
+    pub packets: Arc<PacketQueue>,
     pub ended: oneshot::Receiver<Result<(), String>>,
 }
 
 #[cfg(desktop)]
 pub fn start(
+    #[cfg(windows)] speakers: Option<Arc<crate::audio::Slots>>,
     stop: CancellationToken,
     report: impl Fn(&str) + Send + Sync + 'static,
 ) -> Result<Capture, String> {
-    let packets = Arc::new(ArrayQueue::new(8));
+    let packets = Arc::new(PacketQueue::new());
     let queue = packets.clone();
     let ready = Arc::new(AtomicBool::new(false));
     let (done, ended) = oneshot::channel();
@@ -101,6 +148,8 @@ pub fn start(
         .name("speakup-system-capture".into())
         .spawn(move || {
             let mut context = Context {
+                #[cfg(windows)]
+                speakers,
                 stop,
                 report: Box::new(report),
                 queue,
@@ -117,6 +166,8 @@ pub fn start(
                     status,
                     error.as_mut_ptr(),
                     error.len(),
+                    #[cfg(windows)]
+                    receiving,
                 )
             };
             #[cfg(not(any(target_os = "macos", target_os = "windows")))]

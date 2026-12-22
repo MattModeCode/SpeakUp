@@ -16,10 +16,11 @@ type Source = {
   drops: number;
 };
 type Pending = { id: string; name: string; pairing: boolean };
-type Peer = { id: string; name: string; camera: boolean; audio: boolean };
+type Peer = { id: string; name: string; rttMs: number; camera: boolean; audio: boolean };
 type RouteKind = "speaker" | "microphone" | "camera";
 type Route = Volume & {
-  id: string; deviceId: string | null; peerId: string; kind: RouteKind; direction: "send" | "receive";
+  flowing: boolean; prompt: string | null; deviceId: string | null;
+  id: string; peerId: string; kind: RouteKind; direction: "send" | "receive";
   status: "requested" | "approval" | "active"; level: number; drops: number; bufferMs: number;
 };
 type Session = {
@@ -36,7 +37,7 @@ type Session = {
 type Devices = {
   mobile: boolean;
   cameras: {id: string; name: string}[];
-  microphoneReady: boolean;
+  microphoneFeed: "speakup" | "cable" | null; windows: boolean; outputName: string | null;
   microphones: {id: string; name: string}[];
   interfaces: { id: string; address: string; addresses: string[]; name: string; isVirtual: boolean }[];
   inputs: { id: string; name: string; channels: number }[];
@@ -88,7 +89,7 @@ const requestList = element("requests");
 const sourceTemplate = element<HTMLTemplateElement>("source-template");
 const requestTemplate = element<HTMLTemplateElement>("request-template");
 
-let devices: Devices = { mobile: false, cameras: [], interfaces: [], inputs: [], microphones: [], microphoneReady: false };
+let devices: Devices = { mobile: false, cameras: [], interfaces: [], inputs: [], microphones: [], microphoneFeed: null, windows: false, outputName: null };
 let state: Session = {
   role: "idle", phase: "idle", message: null, invite: null, output: null, sources: [], pending: [], peers: [], routes: [],
 };
@@ -133,6 +134,10 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : typeof error === "string" ? error : "SpeakUp! encountered a problem.";
 }
 
+function sessionTitle() {
+  return state.role === "idle" ? element("welcome") : audioTitle;
+}
+
 function navigate(page: "audio" | "settings") {
   const audio = page === "audio";
   element("audio-page").hidden = !audio;
@@ -140,7 +145,7 @@ function navigate(page: "audio" | "settings") {
   audioNav.toggleAttribute("aria-current", audio);
   settingsNav.toggleAttribute("aria-current", !audio);
   (audio ? audioNav : settingsNav).setAttribute("aria-current", "page");
-  (audio ? audioTitle : element("settings-title")).focus();
+  (audio ? sessionTitle() : element("settings-title")).focus();
 }
 
 function setRole(role: "host" | "sender") {
@@ -149,6 +154,8 @@ function setRole(role: "host" | "sender") {
   sendMode.setAttribute("aria-pressed", String(!hosting));
   hostForm.hidden = !hosting;
   sendForm.hidden = hosting;
+  if (hosting) renderNetworkDetails();
+  else writeText(element("intro-copy"), "Paste the invite from the other device. Once paired, you choose which devices to share.");
   showNotice(null);
 }
 
@@ -176,6 +183,7 @@ function renderNetworkDetails() {
   element("network-options").hidden = wired;
   hostRouted.disabled = wired;
   startHost.disabled = !wired && !selected;
+  writeText(element("network-summary"), hostRouted.checked ? "Routed fallback on" : "Local network only");
   const hint = wired
     ? "Connect a stereo line input to this laptop, then add it as a source in the mixer."
     : !devices.interfaces.length
@@ -184,8 +192,11 @@ function renderNetworkDetails() {
         ? "Select a network interface that the sending laptop can reach."
         : direct
           ? "Choose Ethernet for a direct cable. Without a router, look for an address starting with 169.254 or fe80."
-          : "Connect the sending laptops to the same local network.";
+          : "";
   writeText(hostHint, hint);
+  hostHint.hidden = !hint;
+  writeText(within(startHost, "span"), wired ? "Open wired mixer" : "Create session");
+  if (!hostForm.hidden) writeText(element("intro-copy"), wired ? "Mix stereo inputs from a USB audio interface on this device." : "Share cameras, system audio and microphones in both directions over a private, peer-to-peer connection.");
 }
 
 function renderInterfaces(preferLinkLocal = false) {
@@ -214,7 +225,7 @@ function renderPairs() {
   const count = Math.min(128, Math.floor((input?.channels ?? 0) / 2));
   resetSelect(wiredPair, Array.from({ length: count }, (_, index) => new Option(`${index * 2 + 1} and ${index * 2 + 2}`, String(index))), "No stereo channels");
   wiredPair.disabled = !count;
-  addInput.disabled = !count || state.sources.length >= 4;
+  addInput.disabled = !count || speakerInputs() >= 4;
 }
 
 function renderInputs() {
@@ -238,8 +249,10 @@ async function refreshDevices() {
     if (devices.mobile) {
       hostMode.parentElement!.hidden = true;
       element("legacy-sender").closest("details")!.hidden = true;
+      element("virtual-title").parentElement!.hidden = true;
+      element("local-input").closest<HTMLElement>(".local")!.hidden = true;
       if (!hostForm.hidden) setRole("sender");
-      writeText(within(sendForm, "p"), "Join a desktop session to share your camera or view the host’s camera. Keep SpeakUp! open while sharing.");
+      writeText(element("intro-copy"), "Join a desktop session to share your camera or view the host’s camera. Keep SpeakUp! open while sharing.");
     }
     renderRoutes();
   } catch (error) {
@@ -262,7 +275,7 @@ async function changeSession(command: string, args?: Record<string, unknown>) {
   if (busy) return false;
   busy = true;
   sessionVersion++;
-  audioTitle.focus();
+  sessionTitle().focus();
   element("audio-page").setAttribute("aria-busy", "true");
   dismissedBackendNotice = state.message;
   showNotice(null);
@@ -347,6 +360,10 @@ function makeSource(source: Pick<Source, "id">, list: HTMLElement = sourceList, 
   return row;
 }
 
+function speakerInputs() {
+  return state.sources.length + state.routes.filter(r => r.kind === "speaker" && r.direction === "receive").length;
+}
+
 function renderSources() {
   const present = new Set(state.sources.map(({ id }) => id));
   for (const [id, row] of sourceRows) {
@@ -371,7 +388,7 @@ function renderSources() {
       : isNetwork ? `Connected · ${Math.round(source.bufferMs)} ms buffer` : "Wired input · Connected";
     writeText(row.description, detail);
     row.description.title = isNetwork ? `${source.drops} dropped audio packets` : "";
-    row.meter.value = Math.min(1, Math.max(0, source.level));
+    row.meter.value = source.status === "checking" ? 0 : Math.min(1, Math.max(0, source.level));
     row.meter.setAttribute("aria-label", `${source.name} audio level`);
     row.slider.setAttribute("aria-label", `${source.name} volume`);
     row.remove.setAttribute("aria-label", `Disconnect ${source.name}`);
@@ -379,9 +396,9 @@ function renderSources() {
     if (!row.wanted) updateControls(row, source);
     row.mute.setAttribute("aria-label", `Mute ${source.name}`);
   }
-  const count = state.sources.length;
-  element("sources-empty").hidden = count > 0;
-  writeText(element("source-count"), String(count));
+  const count = speakerInputs();
+  element("sources-empty").hidden = !!state.invite || count > 0;
+  writeText(element("source-count"), String(state.sources.length));
   showWired.disabled = count >= 4 && wiredForm.hidden;
   addInput.disabled = !wiredPair.value || count >= 4;
 }
@@ -413,8 +430,9 @@ function renderRequests() {
     requestRows.set(request.id, item);
   }
   element("pending-panel").hidden = !state.pending.length;
-  element("rail-badge").hidden = !state.pending.length;
-  audioNav.setAttribute("aria-label", state.pending.length ? `Session, ${state.pending.length} join requests` : "Session");
+  const waiting = state.pending.length + state.routes.filter(r => r.status === "approval").length;
+  element("rail-badge").hidden = !waiting;
+  audioNav.setAttribute("aria-label", waiting ? `Session, ${waiting} request${waiting === 1 ? "" : "s"}` : "Session");
 }
 
 const senderPhases: Record<string, [string, string]> = {
@@ -435,23 +453,26 @@ function renderState(previousRole: Session["role"]) {
   const title = hosting ? hostTitle : paired && phase === "paired" ? "Paired" : sending || paired ? (senderPhases[phase]?.[0] ?? "Joining mixer") : "Idle";
   const openPage = !element("audio-page").hidden;
   const roleChange = role !== previousRole;
-  if (roleChange && openPage && element("audio-page").contains(document.activeElement)) audioTitle.focus();
+  const focusTitle = roleChange && openPage && element("audio-page").contains(document.activeElement);
   element("idle-panel").hidden = active;
   element("host-panel").hidden = !hosting;
   element("sender-panel").hidden = !sending && !(paired && phase !== "paired");
-  element("routes-panel").hidden = !(hosting && invite || paired && phase === "paired");
+  element("session-head").hidden = !active;
+  if (focusTitle) sessionTitle().focus();
+  element("wired-panel").hidden = !hosting || phase !== "hosting";
+  element("routes-panel").hidden = !state.peers.length;
+  element("invite-tip").hidden = !!state.peers.length;
   if (roleChange && !hosting) showWiredForm(false);
-  if (roleChange && previousRole === "host") hostRouted.checked = false;
-  stop.hidden = !active;
   stop.disabled = phase === "stopping";
-  element("role-pill").hidden = !active;
-  writeText(element("role-label"), title);
-  writeText(element("rail-status"), hosting ? "Hosting" : paired ? title : sending ? "Sending" : "Idle");
+  writeText(audioTitle, hosting && !invite && phase === "hosting" ? "Wired mixer" : state.peers.length ? "Session mixer" : hosting ? "Host session" : "Join session");
+  writeText(element("rail-status"), !active ? "Offline" : state.peers.length ? "Connected" : title);
+  element("rail-status").classList.toggle("live", !!state.peers.length);
   writeText(element("sender-title"), title);
   writeText(element("sender-status"), message ?? senderPhases[phase]?.[1] ?? "Setting up the session.");
   element("invite-panel").hidden = !invite;
   if (hostInvite.value !== (invite ?? "")) hostInvite.value = invite ?? "";
   writeText(element("output-name"), output ? `Output: ${output}` : "System default output");
+  writeText(element("speaker-output"), output ?? devices.outputName ?? "System default output");
   renderRequests();
   renderSources();
   renderRoutes();
@@ -464,25 +485,52 @@ const installMic = element<HTMLButtonElement>("install-microphone");
 function renderMicrophones() {
   resetSelect(micDevice, devices.microphones.map(({ id, name }) => new Option(name, id)), "No microphone available");
   micDevice.disabled = !devices.microphones.length;
-  writeText(element("mic-readiness"), devices.microphoneReady
-    ? "To use a received microphone, select SpeakUp Microphone in your calling or recording app."
-    : "To receive a microphone on this laptop, install SpeakUp Microphone, then refresh devices.");
-  writeText(installMic, devices.microphoneReady ? "Repair microphone input" : "Set up microphone input");
+  const ready = devices.microphoneFeed === "speakup";
+  const cable = devices.microphoneFeed === "cable";
+  const hint = ready
+    ? "Select SpeakUp Microphone as the input in your call or recording app."
+    : cable ? "Received mics go to VB-CABLE. Choose CABLE Output in your call or recording app."
+    : devices.windows
+      ? "To receive, install VB-CABLE and refresh devices. The bundled test driver requires Windows test mode. Sending needs neither."
+      : "To receive a mic in your apps, install SpeakUp Microphone and refresh devices.";
+  writeText(element("mic-readiness"), hint);
+  writeText(element("setup-hint"), hint);
+  writeText(element("local-output"), devices.outputName ?? "No speaker detected");
+  writeText(element("local-input"), devices.microphones[0]?.name ?? "No mic detected");
+  writeText(element("mic-settings"), ready ? "Ready · Manage" : cable ? "VB-CABLE · Manage" : "Set up input");
+  for (const button of [installMic, element("setup-mic")]) {
+    writeText(button, ready ? "Repair input" : devices.windows ? "Install test driver" : "Set up input");
+    button.hidden = cable;
+  }
 }
 
-installMic.addEventListener("click", async () => {
-  installMic.disabled = true;
+element("mic-settings").addEventListener("click", () => {
+  navigate("settings");
+  element("virtual-title").focus();
+});
+const setupMic = element<HTMLButtonElement>("setup-mic");
+async function setupMicrophone() {
+  setupMic.disabled = installMic.disabled = true;
+  const report = (text: string, error: boolean) => {
+    if (element("settings-page").hidden) showNotice(text, error);
+    else writeText(element("setup-result"), text);
+  };
   try {
     await invoke("install_microphone");
-    await refreshDevices();
-    showNotice("Complete microphone setup, then refresh devices.", false);
+    report("Complete microphone setup, then refresh devices.", false);
   } catch (error) {
-    showNotice(errorMessage(error));
+    report(errorMessage(error), true);
   } finally {
-    installMic.disabled = false;
+    setupMic.disabled = installMic.disabled = false;
   }
-});
-element("refresh-microphones").addEventListener("click", () => void refreshDevices());
+}
+for (const button of [setupMic, installMic]) button.addEventListener("click", setupMicrophone);
+for (const id of ["check-mic", "refresh-microphones"]) {
+  element(id).addEventListener("click", () => {
+    writeText(element("setup-result"), "");
+    void refreshDevices();
+  });
+}
 
 const cameraDevice = element<HTMLSelectElement>("camera-device");
 const cameraAction = element<HTMLButtonElement>("camera-action");
@@ -512,7 +560,7 @@ function peerName(peer: Peer) {
   return duplicate ? `${peer.name} (#${peer.id})` : peer.name;
 }
 
-function renderCameraStatus() {
+function renderCameraStatus(selected?: Peer) {
   const cameras = state.routes.filter((route) => route.kind === "camera");
   const outgoing = cameras.find((route) => route.direction === "send");
   const sharing = outgoing?.status === "active" ? outgoing : null;
@@ -531,58 +579,50 @@ function renderCameraStatus() {
     : pending ? `Camera request from ${name}` : "");
   cameraAction.dataset.stop = sharing?.id ?? "";
   writeText(cameraAction, sharing ? "Stop camera" : "Review request");
-  const audioHidden = devices.mobile || (state.peers.length > 0 && !state.peers.some((p) => p.audio));
-  element("speaker-routes").hidden = audioHidden;
-  element("microphone-routes").hidden = audioHidden;
-  writeText(element("camera-hint"), state.peers.some((p) => !p.camera)
-    ? "Only devices with camera support are listed. Update SpeakUp! on older devices."
+  element("audio-channels").hidden = devices.mobile || !state.peers.some((p) => p.audio);
+  writeText(element("camera-hint"), !selected?.camera
+    ? "Update SpeakUp! on the selected device to share cameras."
     : "Both devices must agree before video starts. Microphones stay separate.");
 }
 
-const routeKinds: RouteKind[] = ["speaker", "microphone", "camera"];
-function routeControls(kind: RouteKind) {
-  const form = element<HTMLFormElement>(kind + "-route-form");
-  return {
-    peer: element<HTMLSelectElement>(kind + "-peer"),
-    direction: element<HTMLSelectElement>(kind + "-direction"),
-    form, submit: within<HTMLButtonElement>(form, "button"),
-  };
+function localDevice(kind: RouteKind, direction: string) {
+  if (kind === "camera" && direction === "send") return cameraDevice.value;
+  if (kind === "microphone") return direction === "send" ? micDevice.value : devices.microphoneFeed;
+  return null;
 }
 
+const peerPicker = element<HTMLSelectElement>("route-peer");
+const routeKinds: RouteKind[] = ["speaker", "microphone", "camera"];
 function routeAvailable(kind: RouteKind, direction: string) {
   if (kind === "camera") return direction === "receive" || !!cameraDevice.value;
-  return kind !== "microphone" || (direction === "send" ? !!micDevice.value : devices.microphoneReady);
+  if (kind === "microphone") return direction === "send" ? !!micDevice.value : !!devices.microphoneFeed;
+  return direction === "receive" || (!state.sources.length && !state.routes.some(r => r.kind === "speaker" && r.direction === "send"));
 }
 
-function localDevice(kind: RouteKind, direction: string) {
-  if (direction !== "send") return null;
-  return kind === "camera" ? cameraDevice.value : kind === "microphone" ? micDevice.value : null;
-}
-
-for (const kind of routeKinds) {
-  const { peer, direction, form, submit } = routeControls(kind);
-  direction.addEventListener("change", renderRoutes);
-  peer.addEventListener("change", renderRoutes);
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (submit.disabled) return;
-    form.setAttribute("aria-busy", "true");
-    submit.disabled = true;
+const actions = routeKinds.flatMap(kind =>
+  Array.from(element(kind + "-actions").querySelectorAll("button"), button =>
+    ({kind, button, direction: button.dataset.direction!})));
+for (const {kind, direction, button} of actions) {
+  button.addEventListener("click", async () => {
+    if (button.disabled) return;
+    button.setAttribute("aria-busy", "true");
+    button.disabled = true;
     try {
       await runAction("request_route", {
-        peerId: peer.value, kind, direction: direction.value,
-        deviceId: localDevice(kind, direction.value),
+        peerId: peerPicker.value, kind, direction,
+        deviceId: localDevice(kind, direction),
       });
     } finally {
-      form.removeAttribute("aria-busy");
+      button.removeAttribute("aria-busy");
       renderRoutes();
     }
   });
 }
+peerPicker.addEventListener("change", renderRoutes);
 micDevice.addEventListener("change", renderRoutes);
 
 type RouteRow = {
-  item: HTMLLIElement; title: HTMLElement; status: HTMLElement; approve: HTMLButtonElement;
+  signal: HTMLMeterElement; item: HTMLLIElement; title: HTMLElement; status: HTMLElement; approve: HTMLButtonElement;
   stop: HTMLButtonElement; closePreview?: () => void; mixer?: SourceRow; mixerList: HTMLUListElement; busy: boolean;
 };
 const routeRows = new Map<string, RouteRow>();
@@ -605,9 +645,12 @@ function makeRouteRow(route: Route): RouteRow {
   const mixerList = document.createElement("ul");
   mixerList.className = "clean-list";
   actions.append(approve, stopButton);
-  item.append(title, status, actions, mixerList);
+  const signal = document.createElement("meter");
+  signal.max = 1;
+  signal.className = "transmit-meter";
+  item.append(title, status, signal, actions, mixerList);
   element(route.kind + "-route-list").append(item);
-  const row = { item, title, status, approve, stop: stopButton, mixerList, busy: false };
+  const row = { signal, item, title, status, approve, stop: stopButton, mixerList, busy: false };
   async function respond(allow: boolean) {
     const current = state.routes.find(({ id }) => id === route.id);
     if (!current || row.busy) return;
@@ -631,19 +674,21 @@ function makeRouteRow(route: Route): RouteRow {
 }
 
 function renderRoutes() {
-  renderCameraStatus();
-  for (const kind of routeKinds) {
-    const { peer, direction, form, submit } = routeControls(kind);
-    const peers = state.peers.filter((p) => kind === "camera" ? p.camera : p.audio);
-    const key = JSON.stringify(state.peers);
-    if (kind === "camera") writeText(submit, direction.value === "send" ? "Offer my camera" : "Request camera");
-    if (peer.dataset.options !== key) {
-      resetSelect(peer, peers.map((p) => new Option(peerName(p), p.id)), state.peers.length ? "No compatible device" : "Waiting for a paired device");
-      peer.dataset.options = key;
-    }
-    peer.disabled = !peers.length;
-    submit.disabled = form.hasAttribute("aria-busy") || !peer.value || !routeAvailable(kind, direction.value) ||
-      state.routes.some((r) => r.kind === kind && r.direction === direction.value && (kind === "camera" || r.peerId === peer.value));
+  const key = JSON.stringify(state.peers.map(({ id, name }) => [id, name]));
+  if (peerPicker.dataset.options !== key) {
+    resetSelect(peerPicker, state.peers.map((p) => new Option(peerName(p), p.id)), "No device paired");
+    peerPicker.dataset.options = key;
+  }
+  const selected = state.peers.find(p => p.id === peerPicker.value);
+  renderCameraStatus(selected);
+  writeText(element("network-time"), selected ? `${selected.rttMs || "<1"} ms round trip` : "");
+  writeText(element("playback-note"), devices.windows
+    ? "Once you receive audio while sending, Windows keeps local playback on until you stop sending."
+    : "Sharing silences local apps. You can still hear incoming audio.");
+  for (const {kind, direction, button} of actions) {
+    button.disabled = button.hasAttribute("aria-busy") || !selected || !routeAvailable(kind, direction) ||
+      !(kind === "camera" ? selected.camera : selected.audio) ||
+      state.routes.some(r => r.kind === kind && r.direction === direction && (kind === "camera" || r.peerId === selected.id));
   }
   for (const [id, row] of routeRows) {
     if (state.routes.some((route) => route.id === id)) continue;
@@ -663,20 +708,26 @@ function renderRoutes() {
     const peer = remote ? peerName(remote) : "Paired device";
     const sending = route.direction === "send";
     const mic = route.kind === "microphone";
+    const microphone = devices.microphones.find(d => d.id === route.deviceId)?.name ?? "This microphone";
     const camera = route.kind === "camera";
     const selected = camera && sending ? devices.cameras.find((d) => d.id === (route.deviceId ?? cameraDevice.value)) : null;
     const title = camera
       ? sending ? `${selected?.name ?? "Your camera"} → ${peer}` : `${peer} camera → this device`
       : mic
-      ? sending ? `This microphone → ${peer}` : `${peer} microphone → this laptop’s apps`
+      ? sending ? `${microphone} → ${peer}` : `${peer} microphone → this laptop’s apps`
       : sending ? `This laptop’s audio → ${peer} speakers` : `${peer} audio → this laptop’s speakers`;
     writeText(row.title, title);
     const pending = route.status === "approval";
     const active = route.status === "active";
-    const canApprove = routeAvailable(route.kind, route.direction);
+    const canApprove = (!mic && !camera) || routeAvailable(route.kind, route.direction);
+    row.item.dataset.status = route.status;
+    row.signal.hidden = camera || !sending || !active;
+    row.signal.value = route.flowing ? route.level : 0;
+    row.signal.setAttribute("aria-label", title + " level");
     let details = "Waiting for the other device to approve";
     if (active) {
       details = sending ? "Sharing" : "Receiving";
+      if (!camera) details = route.prompt ?? (route.flowing ? details : "Waiting for audio");
     } else if (pending && camera) {
       details = sending
         ? `${peer} wants to use your camera. Allow video until either device stops sharing?`
@@ -685,7 +736,7 @@ function renderRoutes() {
     } else if (pending) {
       details = canApprove ? "Approval requested" : sending ? "Select a microphone to approve sharing." : "Set up the microphone input to approve this request.";
     }
-    writeText(row.status, details);
+    if (camera || !active || sending) writeText(row.status, details);
     row.approve.hidden = !pending;
     row.approve.disabled = row.busy || !canApprove;
     writeText(row.approve, camera ? sending ? "Share my camera" : "Accept camera" : sending ? "Allow sharing" : "Accept input");
@@ -699,9 +750,10 @@ function renderRoutes() {
     } else if (active && !sending) {
       const mixer = row.mixer ??= makeSource(route, row.mixerList, true);
       writeText(mixer.name, mic ? "Microphone level" : "Speaker level");
-      writeText(mixer.description, Math.round(route.bufferMs) + " ms buffer");
+      const metrics = `${Math.round(route.bufferMs)} ms buffer · ${route.drops} drops`;
+      writeText(row.status, `${details} · ${metrics}`);
       mixer.icon.setAttribute("href", "#link-icon");
-      mixer.meter.value = route.level;
+      mixer.meter.value = route.flowing ? route.level : 0;
       mixer.meter.setAttribute("aria-label", title + " level");
       mixer.slider.setAttribute("aria-label", title + " volume");
       mixer.mute.setAttribute("aria-label", "Mute " + title);
@@ -738,7 +790,7 @@ function applyTheme() {
 
 try {
   const saved = localStorage.getItem("theme");
-  if (saved === "light" || saved === "dark") theme.value = saved;
+  if (saved === "light" || saved === "dark" || saved === "system") theme.value = saved;
 } catch {
   // The system theme works even if the webview does not allow local storage.
 }
@@ -753,6 +805,7 @@ audioNav.addEventListener("click", () => navigate("audio"));
 settingsNav.addEventListener("click", () => navigate("settings"));
 hostMode.addEventListener("click", () => setRole("host"));
 sendMode.addEventListener("click", () => setRole("sender"));
+hostRouted.addEventListener("change", renderNetworkDetails);
 hostNetwork.addEventListener("change", () => renderInterfaces(true));
 hostInterface.addEventListener("change", renderNetworkDetails);
 element("refresh-network").addEventListener("click", () => void refreshDevices());
@@ -762,7 +815,7 @@ showWired.addEventListener("click", () => showWiredForm(wiredForm.hidden, true))
 element("dismiss-notice").addEventListener("click", () => {
   dismissedBackendNotice = state.message;
   showNotice(null);
-  audioTitle.focus();
+  sessionTitle().focus();
 });
 
 hostForm.addEventListener("submit", (event) => {
@@ -801,7 +854,7 @@ wiredForm.addEventListener("submit", (event) => {
       showWiredForm(false);
       (showWired.disabled ? mixerTitle : showWired).focus();
     })
-    .finally(() => { addInput.disabled = !wiredPair.value || state.sources.length >= 4; });
+    .finally(() => { addInput.disabled = !wiredPair.value || speakerInputs() >= 4; });
 });
 element("copy-invite").addEventListener("click", async () => {
   if (!hostInvite.value) return;
@@ -814,6 +867,23 @@ element("copy-invite").addEventListener("click", async () => {
     showNotice("The invite is selected. Copy it with your usual keyboard shortcut.", false);
   }
 });
+
+// Static signal illustration. Only the live mixer uses measured levels.
+const signal = element("signal");
+for (let i = 0; i < 31; i++) {
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  const phase = i / 30;
+  const points: string[] = [];
+  for (let x = 0; x <= 400; x += 2) {
+    const t = x / 400;
+    const envelope = Math.sin(Math.PI * t) ** 1.4;
+    const wave = Math.sin(17 * t + 3.8 * phase) + 0.42 * Math.sin(26 * t - 3 * phase);
+    points.push(`${x} ${(88 + 57 * envelope * wave).toFixed(1)}`);
+  }
+  path.setAttribute("d", "M" + points.join(" L"));
+  path.setAttribute("opacity", String(0.34 + phase * 0.66));
+  signal.appendChild(path);
+}
 
 renderInterfaces();
 renderInputs();

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en-CA" data-theme="light">
+<html lang="en-CA" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -19,76 +19,125 @@
   </svg>
   <div class="app">
     <a class="skip-link ink-button" href="#main">Skip to content</a>
-    <aside class="rail" aria-label="SpeakUp!">
-      <div class="rail-logo" aria-hidden="true"><svg viewBox="0 0 36 36"><rect class="logo-tile" width="36" height="36" rx="10"/><path class="logo-wave" d="M9 15v6m4.5-10v14M18 8v20m4.5-16v12m4.5-9v6"/></svg></div>
-      <nav class="rail-nav" aria-label="Main navigation">
+    <header class="topbar">
+      <div class="brand"><svg aria-hidden="true" viewBox="0 0 36 36"><path d="M4 15v6m7-11v16M18 4v28m7-21v14m7-10v6"/></svg>SpeakUp!</div>
+      <nav aria-label="Main navigation">
         <button id="audio-nav" type="button" aria-controls="audio-page" aria-current="page"><svg aria-hidden="true"><use href="#mixer-icon"/></svg>Session<span id="rail-badge" class="rail-badge" hidden></span></button>
         <button id="camera-nav" type="button" aria-controls="camera-routes" hidden><svg aria-hidden="true"><use href="#camera-icon"/></svg>Cameras<span id="camera-badge" class="rail-badge" hidden></span></button>
         <button id="settings-nav" type="button" aria-controls="settings-page"><svg aria-hidden="true"><use href="#settings-icon"/></svg>Settings</button>
       </nav>
-      <span id="rail-status" class="rail-sync">Idle</span>
-    </aside>
+      <span id="rail-status" role="status">Offline</span>
+    </header>
     <main id="main" class="main" tabindex="-1">
       <div class="camera-banner" id="camera-banner" hidden>
         <span role="status" id="camera-status"></span>
         <button class="chip-button small" type="button" id="camera-action"></button>
       </div>
-      <section id="audio-page" class="page" aria-labelledby="audio-title">
-        <header class="page-head">
-          <h1 id="audio-title" class="headline" tabindex="-1">Session</h1>
-          <div class="head-tools">
-            <span id="role-pill" class="pill" hidden><span class="pill-dot"></span><span id="role-label"></span></span>
-            <button id="stop" type="button" class="chip-button" hidden>Stop session</button>
-          </div>
+      <section id="audio-page" class="page" aria-label="Session">
+        <header class="page-head" id="session-head" hidden>
+          <h1 id="audio-title" class="headline" tabindex="-1">Session mixer</h1>
+          <div class="head-tools"><button id="stop" type="button" class="chip-button">Stop session</button></div>
         </header>
         <div id="audio-notice" class="inline-notice" hidden><p id="audio-message" role="status"></p><button id="dismiss-notice" type="button" class="icon-button" aria-label="Dismiss message"><svg aria-hidden="true"><use href="#close-icon"/></svg></button></div>
         <div id="idle-panel">
-          <div class="mode-bar" role="group" aria-label="Session role">
-            <button id="host-mode" type="button" class="chip-button" aria-pressed="true" aria-controls="host-form">Host a session</button>
-            <button id="send-mode" type="button" class="chip-button" aria-pressed="false" aria-controls="send-form">Join a session</button>
+          <div class="intro">
+            <h1 tabindex="-1" id="welcome">Connect devices</h1>
+            <p id="intro-copy">Share cameras, system audio and microphones in both directions over a private, peer-to-peer connection.</p>
+            <div class="scope" aria-hidden="true">
+              <svg id="signal" viewBox="0 0 400 176" preserveAspectRatio="none"></svg>
+            </div>
+            <div class="format"><span>48 kHz</span><span>16-bit PCM</span><span>Stereo</span></div>
           </div>
-          <form id="host-form" class="group setup-group" aria-labelledby="host-title">
-            <h2 id="host-title">Start a session</h2>
-            <p class="muted">Create an invite to connect laptops and share speakers, microphones or cameras.</p>
-            <div class="field-grid">
+          <div class="setup group">
+            <div class="mode-bar" role="group" aria-label="Session role">
+              <button id="host-mode" type="button" aria-pressed="true" aria-controls="host-form">Host a session</button>
+              <button id="send-mode" type="button" aria-pressed="false" aria-controls="send-form">Join a session</button>
+            </div>
+            <form id="host-form" aria-label="Host a session">
               <label for="host-network">Connection</label>
-              <select id="host-network"><option value="network">Shared Wi-Fi or LAN</option><option value="direct">Direct Ethernet</option><option value="wired">Wired inputs only</option></select>
-              <label for="host-interface" id="interface-label">Network interface</label>
+              <select id="host-network"><option value="network">Wi-Fi or LAN</option><option value="direct">Direct Ethernet</option><option value="wired">Wired inputs only</option></select>
+              <div id="interface-label" class="label-line"><label for="host-interface">Network interface</label><button class="text-button" id="refresh-network" type="button">Refresh</button></div>
               <select id="host-interface" aria-describedby="host-hint invite-addresses"></select>
-            </div>
-            <p id="host-hint" class="muted body-small"></p>
-            <p id="invite-addresses" class="muted body-small" hidden></p>
-            <details id="network-options" class="network-options">
-              <summary>Advanced network settings</summary>
-              <label class="routed-choice"><input id="host-routed" type="checkbox" aria-describedby="routed-hint"> Allow routed connections</label>
-              <p id="routed-hint" class="muted body-small">For trusted networks that route traffic between the laptops, such as a private VPN. Every sender still needs your approval.</p>
-            </details>
-            <div class="form-actions"><button class="ink-button" id="start-host" type="submit">Start hosting</button><button class="text-button" id="refresh-network" type="button">Refresh network</button></div>
-          </form>
-          <form id="send-form" class="group setup-group" aria-labelledby="send-title" hidden>
-            <h2 id="send-title">Connect to a laptop</h2>
-            <p class="muted">Pair with the host, then request access to each device separately.</p>
-            <div class="field-grid">
-              <label for="sender-name">Device name</label><input id="sender-name" required maxlength="48" autocomplete="off" placeholder="e.g. Office laptop">
-              <label for="sender-invite">Host invite</label><input id="sender-invite" required type="text" maxlength="512" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste the invite from the host">
-            </div>
-            <details class="network-options"><summary>Older host</summary><label class="routed-choice"><input type="checkbox" id="legacy-sender"> Send system audio on approval</label></details>
-            <div class="form-actions"><button class="ink-button" type="submit">Request to join</button></div>
-          </form>
+              <p id="host-hint" class="muted body-small" role="status"></p>
+              <details id="network-options" class="network-options">
+                <summary id="network-summary">Routed fallback on</summary>
+                <label class="routed-choice"><input id="host-routed" type="checkbox" checked aria-describedby="routed-hint"> Allow routed connections</label>
+                <p id="routed-hint" class="muted body-small">Try a direct link first, then a reachable routed network or VPN. You approve each device.</p>
+                <p id="invite-addresses" class="muted body-small" hidden></p>
+              </details>
+              <button class="ink-button primary" id="start-host" type="submit"><svg aria-hidden="true"><use href="#plus-icon"/></svg><span>Create session</span></button>
+            </form>
+            <form id="send-form" aria-label="Join a session" hidden>
+              <label for="sender-name">Your device name</label><input id="sender-name" required maxlength="48" autocomplete="off" placeholder="e.g. Office laptop">
+              <label for="sender-invite">Session invite</label><input id="sender-invite" required type="text" maxlength="512" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste the host’s invite">
+              <details class="network-options"><summary>Older host</summary><label class="routed-choice"><input type="checkbox" id="legacy-sender"> Send system audio on approval</label></details>
+              <button class="ink-button primary" type="submit"><svg aria-hidden="true"><use href="#link-icon"/></svg>Request to join</button>
+            </form>
+          </div>
+          <section class="local" aria-label="This device">
+            <div><span>Speaker output</span><strong id="local-output">System default</strong></div>
+            <div><span>Microphone</span><strong id="local-input">Checking devices…</strong></div>
+            <div><span>Virtual microphone</span><button id="mic-settings" class="text-button" type="button">Manage input</button></div>
+          </section>
         </div>
         <div id="host-panel" class="panel-stack" hidden>
           <section id="invite-panel" class="group invite-group" aria-labelledby="invite-title" hidden>
-            <div class="panel-heading"><svg aria-hidden="true"><use href="#link-icon"/></svg><h2 id="invite-title">Session invite</h2></div>
-            <p class="muted body-small">Share this invite privately with the other laptop, then approve its join request.</p>
-            <div class="inline-fields"><input id="host-invite" type="text" readonly aria-label="Session invite" spellcheck="false"><button id="copy-invite" class="chip-button" type="button">Copy invite</button></div>
+            <div class="inline-fields"><h2 id="invite-title">Session invite</h2><input id="host-invite" type="text" readonly aria-label="Session invite" spellcheck="false"><button id="copy-invite" class="ink-button" type="button"><svg aria-hidden="true"><use href="#link-icon"/></svg>Copy invite</button></div>
+            <p class="muted body-small" id="invite-tip">Share privately, then approve the other device here.</p>
           </section>
           <section class="group requests-group" id="pending-panel" aria-labelledby="pending-title" hidden>
             <h2 id="pending-title">Join requests</h2>
             <ul id="requests" class="clean-list"></ul>
           </section>
-          <section aria-labelledby="mixer-title">
+        </div>
+        <div id="routes-panel" hidden>
+          <div class="peer-bar">
+            <label for="route-peer">Paired device</label><select id="route-peer"></select>
+            <span id="network-time" class="muted body-small"></span>
+          </div>
+          <div class="channels" id="audio-channels">
+            <section id="speaker-routes" class="group channel" aria-labelledby="speaker-routes-title">
+              <h2 id="speaker-routes-title">Speakers</h2>
+              <p class="muted body-small" id="speaker-output">System default output</p>
+              <div id="speaker-actions" class="route-actions">
+                <button type="button" class="chip-button" data-direction="send">Send audio</button>
+                <button type="button" class="chip-button" data-direction="receive">Receive audio</button>
+              </div>
+              <ul id="speaker-route-list" class="stack clean-list"></ul>
+              <p id="playback-note" class="muted body-small"></p>
+            </section>
+            <section id="microphone-routes" class="group channel" aria-labelledby="microphone-routes-title">
+              <h2 id="microphone-routes-title">Microphones</h2>
+              <select id="microphone-device" aria-label="This device’s microphone"></select>
+              <div id="microphone-actions" class="route-actions">
+                <button type="button" class="chip-button" data-direction="send">Send mic</button>
+                <button type="button" class="chip-button" data-direction="receive">Receive mic</button>
+              </div>
+              <ul id="microphone-route-list" class="stack clean-list"></ul>
+              <div class="mic-setup"><p class="muted body-small" id="mic-readiness"></p>
+                <div class="form-actions"><button type="button" class="text-button" id="install-microphone">Set up microphone input</button><button id="refresh-microphones" class="text-button" type="button">Refresh devices</button></div>
+              </div>
+            </section>
+          </div>
+          <section id="camera-routes" class="group channel" aria-labelledby="camera-routes-title">
+            <div class="label-line">
+              <h2 id="camera-routes-title" tabindex="-1">Cameras</h2>
+              <button id="refresh-cameras" type="button" class="text-button">Refresh cameras</button>
+            </div>
+            <div class="camera-controls">
+              <select id="camera-device" aria-label="Your camera"></select>
+              <div id="camera-actions" class="route-actions">
+                <button type="button" class="chip-button" data-direction="send">Offer my camera</button>
+                <button type="button" class="chip-button" data-direction="receive">Request camera</button>
+              </div>
+            </div>
+            <p class="muted body-small" id="camera-hint"></p>
+            <ul id="camera-route-list" class="stack clean-list"></ul>
+          </section>
+        </div>
+          <section id="wired-panel" aria-labelledby="mixer-title" hidden>
             <header class="mixer-heading">
-              <div class="panel-heading"><h2 id="mixer-title" class="section" tabindex="-1">Speaker inputs</h2><span id="source-count" class="count" title="Active sources">0</span></div>
+              <div class="panel-heading"><h2 id="mixer-title" class="section" tabindex="-1">Additional inputs</h2><span id="source-count" class="count" title="Active sources">0</span></div>
               <button id="show-wired" type="button" class="chip-button small" aria-expanded="false" aria-controls="wired-form"><svg aria-hidden="true"><use href="#plus-icon"/></svg>Add wired input</button>
             </header>
             <form id="wired-form" class="group wired-group" aria-labelledby="wired-title" hidden>
@@ -106,56 +155,6 @@
             <ul id="sources" class="stack clean-list"></ul>
             <p class="output-line"><svg aria-hidden="true"><use href="#speaker-icon"/></svg><span id="output-name">System default output</span></p>
           </section>
-        </div>
-        <div id="routes-panel" class="panel-stack" hidden>
-          <section id="camera-routes" class="group" aria-labelledby="camera-routes-title">
-            <div class="panel-heading"><svg aria-hidden="true"><use href="#camera-icon"/></svg><h2 id="camera-routes-title" tabindex="-1">Cameras</h2></div>
-            <p class="muted body-small" id="camera-hint">Both devices must agree before video starts. Microphones stay separate.</p>
-            <div class="field-grid">
-              <label for="camera-device">Your camera</label><select id="camera-device"></select>
-            </div>
-            <form id="camera-route-form" class="route-form">
-              <div class="field-grid">
-                <label for="camera-peer">Paired device</label><select id="camera-peer" required></select>
-                <label for="camera-direction">Video direction</label>
-                <select id="camera-direction"><option value="receive">Use their camera here</option><option value="send">Share my camera with them</option></select>
-              </div>
-              <div class="form-actions">
-                <button type="submit" class="chip-button">Request camera</button>
-                <button id="refresh-cameras" type="button" class="text-button">Refresh cameras</button>
-              </div>
-            </form>
-            <ul id="camera-route-list" class="stack clean-list"></ul>
-          </section>
-          <section id="speaker-routes" class="group" aria-labelledby="speaker-routes-title">
-            <h2 id="speaker-routes-title" tabindex="-1">Speakers</h2>
-            <form id="speaker-route-form" class="route-form">
-              <div class="field-grid">
-                <label for="speaker-peer">Paired device</label><select id="speaker-peer" required></select>
-                <label for="speaker-direction">Audio direction</label>
-                <select id="speaker-direction"><option value="send">This laptop’s audio to their speakers</option><option value="receive">Their audio to this laptop’s speakers</option></select>
-              </div>
-              <button type="submit" class="chip-button">Request speaker sharing</button>
-            </form>
-            <ul id="speaker-route-list" class="stack clean-list"></ul>
-          </section>
-          <section id="microphone-routes" class="group" aria-labelledby="microphone-routes-title">
-            <h2 id="microphone-routes-title" tabindex="-1">Microphones</h2>
-            <div class="field-grid"><label for="microphone-device">This laptop’s microphone</label><select id="microphone-device"></select></div>
-            <form id="microphone-route-form" class="route-form">
-              <div class="field-grid">
-                <label for="microphone-peer">Paired device</label><select id="microphone-peer" required></select>
-                <label for="microphone-direction">Audio direction</label>
-                <select id="microphone-direction"><option value="send">This microphone to their apps</option><option value="receive">Their microphone to this laptop’s apps</option></select>
-              </div>
-              <button type="submit" class="chip-button">Request microphone sharing</button>
-            </form>
-            <ul id="microphone-route-list" class="stack clean-list"></ul>
-            <div class="mic-setup"><p class="muted body-small" id="mic-readiness"></p>
-              <div class="form-actions"><button type="button" class="chip-button small" id="install-microphone">Set up microphone input</button><button id="refresh-microphones" class="text-button" type="button">Refresh devices</button></div>
-            </div>
-          </section>
-        </div>
         <section id="sender-panel" class="group setup-group" aria-labelledby="sender-title" hidden>
           <h2 id="sender-title">Sending audio</h2>
           <p id="sender-status" class="muted" role="status"></p>
@@ -166,13 +165,19 @@
         <div class="settings">
           <section class="group" aria-labelledby="appearance-title">
             <h2 id="appearance-title">Appearance</h2>
-            <div class="field-grid"><label for="theme">Theme</label><select id="theme" class="quiet-select"><option value="system">Use system setting</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
+            <div class="field-grid"><label for="theme">Theme</label><select id="theme" class="quiet-select"><option value="system">Use system setting</option><option value="light">Light</option><option value="dark" selected>Dark</option></select></div>
+          </section>
+          <section class="group" aria-labelledby="virtual-title">
+            <h2 id="virtual-title" tabindex="-1">SpeakUp Microphone</h2>
+            <p class="muted" id="setup-hint"></p>
+            <div class="form-actions"><button type="button" id="setup-mic" class="ink-button">Set up microphone input</button><button type="button" class="text-button" id="check-mic">Refresh devices</button></div>
+            <p id="setup-result" role="status"></p>
           </section>
           <section class="group" aria-labelledby="connection-title">
             <h2 id="connection-title">Connection help</h2>
             <details><summary>Shared Wi-Fi or LAN</summary><p>Connect both laptops to the same local network. An invite can use IPv4 or IPv6. If pairing times out, allow SpeakUp! in the system firewall on your trusted network. Guest networks and some hotspots block connections between laptops.</p></details>
             <details><summary>Direct Ethernet</summary><p>Connect the laptops with Ethernet and choose the Ethernet interface on the host. Without a router, wait for a local address starting with 169.254 or fe80, then refresh the network list.</p></details>
-            <details><summary>Routed networks</summary><p>If a trusted network routes traffic between the laptops, open Advanced network settings on the host and enable Allow routed connections. Choose the interface the sender can reach. The host still approves each join request. Both laptops need an updated SpeakUp! for routed or IPv6 invites.</p></details>
+            <details><summary>Routed networks</summary><p>Routed fallback is on by default. Select a reachable interface on a trusted network or VPN. The invite cannot bypass a firewall or an isolated hotspot. To restrict connections to the local network, turn off routed connections before hosting.</p></details>
             <details><summary>Wired inputs only</summary><p>Connect the sender’s wired audio output to a class-compliant USB stereo line input on the host. Choose Wired inputs only on the host, then add the input and channel pair in the mixer.</p></details>
             <details><summary>System audio permission</summary><p>If macOS blocks sharing, check Screen &amp; System Audio Recording in Privacy &amp; Security. Allow audio input access if macOS requests it for your USB interface.</p></details>
           </section>

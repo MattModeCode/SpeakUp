@@ -59,6 +59,7 @@ impl Pair {
             &Request {
                 token,
                 routing: Some(1),
+                ethernet_hint: false,
                 camera,
                 name: "Guest".into(),
             },
@@ -71,7 +72,7 @@ impl Pair {
         ));
         host.take_request(1).unwrap().reply.send(true).unwrap();
         match network::read::<Reply>(&mut recv).await.unwrap() {
-            Reply::CameraPaired(_) => assert!(supports_camera),
+            Reply::CameraPaired(_, true) => assert!(supports_camera),
             Reply::Paired(_) => assert!(!supports_camera),
             _ => panic!("unexpected pairing reply"),
         }

@@ -19,6 +19,15 @@ Update both devices before pairing. Choose the paired device in the session mixe
 
 Pairing alone never starts video. SpeakUp! sends video over the existing encrypted connection at up to 720p and about 15 frames per second. Audio needs separate approval. If a camera is unplugged, choose **Refresh cameras** and request sharing again. On iPhone, keep SpeakUp! in the foreground.
 
+### Use a MacBook camera on a Windows PC
+
+1. Install SpeakUp! 0.4.0 or later on both computers. On Windows 11 x64, open **Settings → SpeakUp Camera → Set up camera input** and approve the administrator prompt.
+2. Create a session on Windows. Join it on the Mac and approve the pairing on Windows.
+3. On the Mac, select the built-in camera under **Cameras** and choose **Offer my camera**. On Windows, choose **Accept camera**. Allow camera access on the Mac when prompted.
+4. Keep SpeakUp! running on both computers. Select **SpeakUp Camera** in your Windows calling app. If the app was open during setup, reopen it to refresh the camera list.
+
+The Mac can send video without an Apple Developer account or a camera extension. The virtual camera is needed only on Windows for this direction. If the Mac denies access, allow SpeakUp! in **System Settings → Privacy & Security → Camera**, then offer the camera again.
+
 ### Use the received camera in Zoom, Teams or a recorder
 
 Set up **SpeakUp Camera** once on the receiving computer. Either the host or the joining device can receive video. Skip setup to use the in-app preview alone.

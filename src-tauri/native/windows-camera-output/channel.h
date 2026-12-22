@@ -84,4 +84,19 @@ struct Mapping {
         return frame != nullptr;
     }
 };
+
+// Copy a stable frame into a client's pitched NV12 buffer, or blank stale video.
+inline HRESULT render(Frame* frame, BYTE* out, LONG pitch) {
+    for (int attempt = 0; frame && attempt < 2; ++attempt) {
+        LONG seq = InterlockedCompareExchange(&frame->sequence, 0, 0);
+        ULONGLONG stamp = InterlockedCompareExchange64(&frame->timestamp, 0, 0);
+        if ((seq & 1) || !stamp || GetTickCount64() - stamp > 1000) break;
+        for (UINT r = 0; r < rows; ++r)
+            memcpy(out + r * pitch, frame->pixels + r * width, width);
+        if (seq == InterlockedCompareExchange(&frame->sequence, 0, 0)) return S_OK;
+    }
+    memset(out, 16, pitch * height);
+    memset(out + pitch * height, 128, pitch * (rows - height));
+    return S_OK;
+}
 }

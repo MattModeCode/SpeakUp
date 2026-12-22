@@ -96,13 +96,16 @@ struct Publisher {
 
     Publisher() {
         check(runtime.mf);
-        if (!registeredDevice()) throw HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
-        channel = mappingName(installedChannel());
-        writer.acquire(channel);
         check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
             IID_PPV_ARGS(&factory)));
         rgb.resize(width * (height + 1) * 4); // Allow a full final stride after a centred offset.
         nv12.resize(width * rows);
+    }
+
+    void connect() {
+        if (!registeredDevice()) throw HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+        channel = mappingName(installedChannel());
+        writer.acquire(channel);
     }
 
     void decode(const BYTE* jpeg, size_t len) {
@@ -173,7 +176,9 @@ extern "C" int speakup_webcam_ready() {
 
 extern "C" void* speakup_webcam_open(char* error, size_t len) {
     try {
-        return new Publisher;
+        auto publisher = std::make_unique<Publisher>();
+        publisher->connect();
+        return publisher.release();
     } catch (HRESULT hr) {
         if (error && len) std::snprintf(error, len, "%s", hr == HRESULT_FROM_WIN32(ERROR_BUSY)
             ? "Another SpeakUp instance is already using this camera."

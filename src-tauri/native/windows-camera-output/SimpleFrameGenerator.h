@@ -51,17 +51,6 @@ public:
         if (now < previous + 33) Sleep(DWORD(previous + 33 - now));
         previous = GetTickCount64();
 
-        auto* frame = channel.frame;
-        for (int attempt = 0; frame && attempt < 2; ++attempt) {
-            LONG seq = InterlockedCompareExchange(&frame->sequence, 0, 0);
-            ULONGLONG stamp = InterlockedCompareExchange64(&frame->timestamp, 0, 0);
-            if ((seq & 1) || !stamp || GetTickCount64() - stamp > 1000) break;
-            for (UINT r = 0; r < rows; ++r)
-                memcpy(out + r * pitch, frame->pixels + r * width, width);
-            if (seq == InterlockedCompareExchange(&frame->sequence, 0, 0)) return S_OK;
-        }
-        memset(out, 16, pitch * height);
-        memset(out + pitch * height, 128, pitch * (rows - height));
-        return S_OK;
+        return speakup::render(channel.frame, out, pitch);
     }
 };

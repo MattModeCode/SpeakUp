@@ -151,11 +151,12 @@ select, input:not([type="checkbox"]):not([type="range"]) {
 .routed-choice input { accent-color: var(--accent); }
 .setup .primary { margin-top: var(--space-xs); height: 42px; font-size: 14px; }
 .local {
-  grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr 0.73fr;
+  grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
   border-top: 1px solid var(--edge-strong); padding-top: var(--page-y);
 }
 .local > div { display: grid; gap: 5px; justify-items: start; align-content: start; min-width: 0; padding-right: var(--space-lg); }
 .local > div + div { border-left: 1px solid var(--edge-strong); padding-left: var(--page-x); }
+.local > div:last-child { padding-right: 0; }
 .local span { color: var(--muted); font-size: 12px; }
 .local strong { font-weight: 550; overflow-wrap: anywhere; font-size: 14px; }
 .local button { font-size: 14px; font-weight: 600; }

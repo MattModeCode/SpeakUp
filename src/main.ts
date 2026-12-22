@@ -548,27 +548,36 @@ let nextCameraCheck = 0;
 function renderWebcam() {
   const { setup, live, error } = state.webcam;
   const hidden = devices.mobile || setup === "unsupported";
-  element("webcam-panel").hidden = element("webcam-line").hidden = hidden;
+  element("local-camera").hidden = element("webcam-panel").hidden = element("webcam-line").hidden = hidden;
   if (hidden) return;
 
   const ready = setup === "ready";
+  const sharingOnly = setup === "unavailable" && !devices.windows;
+  element("webcam-help").hidden = sharingOnly;
+  checkWebcam.hidden = sharingOnly;
+  writeText(element("camera-settings"), sharingOnly ? "Share this Mac’s camera"
+    : ready ? "Ready · Manage" : setup === "missing" ? "Set up input" : "Camera settings");
   const messages = {
     checking: "Checking for SpeakUp Camera…",
     missing: "Set up SpeakUp Camera to use received video in Zoom, Teams and other apps.",
-    ready: live ? "Video is available through SpeakUp Camera. Select it in your calling app." : "SpeakUp Camera is ready. Receive a camera to send video to apps.",
+    ready: live ? "Select SpeakUp Camera in Zoom, Teams or your recording app." : "SpeakUp Camera is ready. Receive a camera to send video to apps.",
     approval: "Approve the camera extension in System Settings if prompted. Waiting for macOS…",
     restart: "Restart your Mac to finish changing SpeakUp Camera.",
     move: "Move SpeakUp! to Applications and reopen it to set up the camera.",
     unavailable: devices.windows ? "Install a build with the Windows camera installer to use SpeakUp Camera."
-      : "SpeakUp Camera needs a signed Mac build with the camera extension. Preview is available.",
+      : "You can share this Mac’s camera and preview incoming video. Using received video in Mac apps requires a signed camera extension.",
     unsupported: "",
   };
   const status = webcamAction === "install" ? "Setting up SpeakUp Camera…"
     : webcamAction === "remove" ? "Removing SpeakUp Camera…" : error || messages[setup];
-  writeText(element("webcam-status"), status);
-  const instructions = devices.windows ? "Windows 11 may ask for administrator approval."
+  writeText(element("webcam-status"), sharingOnly
+    ? "No setup needed on this Mac. Set up SpeakUp Camera on the computer receiving your video."
+    : status);
+  const instructions = devices.windows ? "Set up the camera input once on this PC. Approve the administrator prompt, then request the other device’s camera."
     : "Allow the camera extension in System Settings when prompted.";
-  writeText(element("webcam-result"), setup === "missing" && !webcamAction && !error ? instructions : status);
+  writeText(element("webcam-result"), sharingOnly
+    ? "Pair the devices, select your camera and choose Offer my camera. Allow camera access when prompted. On Windows, set up SpeakUp Camera and accept the offer. " + status
+    : setup === "missing" && !webcamAction && !error ? instructions : status);
   writeText(element("manage-webcam"), setup === "missing" ? "Set up camera input" : "Camera settings");
   writeText(setupWebcam, ready ? "Repair camera input" : "Set up camera input");
   setupWebcam.hidden = !ready && setup !== "missing";
@@ -592,10 +601,12 @@ async function manageCamera(action: NonNullable<typeof webcamAction>) {
   }
 }
 
-element("manage-webcam").addEventListener("click", () => {
-  navigate("settings");
-  element("webcam-title").focus();
-});
+for (const id of ["manage-webcam", "camera-settings"]) {
+  element(id).addEventListener("click", () => {
+    navigate("settings");
+    element("webcam-title").focus();
+  });
+}
 setupWebcam.addEventListener("click", () => void manageCamera("install"));
 removeWebcam.addEventListener("click", () => void manageCamera("remove"));
 checkWebcam.addEventListener("click", () => void manageCamera("check"));

@@ -78,6 +78,7 @@
             <div><span>Speaker output</span><strong id="local-output">System default</strong></div>
             <div><span>Microphone</span><strong id="local-input">Checking devices…</strong></div>
             <div><span>Virtual microphone</span><button id="mic-settings" class="text-button" type="button">Manage input</button></div>
+            <div id="local-camera" hidden><span>Camera</span><button id="camera-settings" class="text-button" type="button">Camera settings</button></div>
           </section>
         </div>
         <div id="host-panel" class="panel-stack" hidden>
@@ -179,7 +180,7 @@
           </section>
           <section class="group" id="webcam-panel" aria-labelledby="webcam-title" hidden>
             <h2 id="webcam-title" tabindex="-1">SpeakUp Camera</h2>
-            <p class="muted">After setup, apps with camera access can use video you agree to receive. Choose SpeakUp Camera in your calling app. Stop receiving to clear the picture.</p>
+            <p class="muted" id="webcam-help">After setup, apps with camera access can use video you agree to receive. Choose SpeakUp Camera in your calling app. Stop receiving to clear the picture.</p>
             <p id="webcam-result" role="status"></p>
             <div class="form-actions">
               <button type="button" id="setup-webcam" class="ink-button">Set up camera input</button>

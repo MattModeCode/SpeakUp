@@ -56,8 +56,10 @@ void registerServer(bool remove) {
     if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY) ||
         attrs & FILE_ATTRIBUTE_REPARSE_POINT) throw E_ACCESSDENIED;
     if (remove) {
-        reg(RegDeleteKeyW(HKEY_LOCAL_MACHINE, registration));
-        win(DeleteFileW(dll.c_str()));
+        // Either may already be gone if an earlier removal was interrupted.
+        LSTATUS removed = RegDeleteKeyW(HKEY_LOCAL_MACHINE, registration);
+        if (removed != ERROR_FILE_NOT_FOUND) reg(removed);
+        win(DeleteFileW(dll.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND);
         RemoveDirectoryW(dir.c_str());
         return;
     }
@@ -65,6 +67,7 @@ void registerServer(bool remove) {
     Payload image;
     if (!matches(dll, image)) {
         auto staging = dll + L".new";
+        DeleteFileW(staging.c_str()); // Left behind by an interrupted setup.
         HANDLE file = CreateFileW(staging.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
             FILE_ATTRIBUTE_NORMAL, nullptr);
         win(file != INVALID_HANDLE_VALUE);
@@ -122,21 +125,32 @@ std::wstring currentSid() {
     return value;
 }
 
-void configure(bool install) {
+ComPtr<IMFVirtualCamera> openCamera() {
     ComPtr<IMFVirtualCamera> camera;
     check(MFCreateVirtualCamera(MFVirtualCameraType_SoftwareCameraSource,
         MFVirtualCameraLifetime_System, MFVirtualCameraAccess_CurrentUser,
         name, source, nullptr, 0, &camera));
+    return camera;
+}
+
+void configure(bool install) {
+    auto camera = openCamera();
     if (install) {
+        // Start reopens an existing camera with its old channel. Remove it so a
+        // repair always registers the channel saved below. Fails if none exists.
+        camera->Remove();
+        camera->Shutdown();
+        camera = openCamera();
         GUID channel{};
         DWORD size = sizeof(channel);
         if (RegGetValueW(HKEY_CURRENT_USER, settings, L"Channel", RRF_RT_REG_BINARY,
                 nullptr, &channel, &size) != ERROR_SUCCESS || size != sizeof(channel) || channel == GUID_NULL)
             check(CoCreateGuid(&channel));
+        // Save first. A retry after an interrupted setup then reuses this channel.
+        reg(RegSetKeyValueW(HKEY_CURRENT_USER, settings, L"Channel", REG_BINARY, &channel, sizeof(channel)));
         check(camera->SetString(ownerKey, currentSid().c_str()));
         check(camera->SetGUID(channelKey, channel));
         check(camera->Start(nullptr));
-        reg(RegSetKeyValueW(HKEY_CURRENT_USER, settings, L"Channel", REG_BINARY, &channel, sizeof(channel)));
     } else {
         check(camera->Remove());
         RegDeleteKeyValueW(HKEY_CURRENT_USER, settings, L"Channel");

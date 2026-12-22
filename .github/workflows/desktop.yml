@@ -18,11 +18,11 @@ jobs:
       matrix:
         include:
           - runner: macos-15
-            artifact: macos-arm64-camera-preview-only
+            artifact: macos-arm64-camera-sharing
             bundle: dmg
             extension: dmg
           - runner: macos-15-intel
-            artifact: macos-intel-camera-preview-only
+            artifact: macos-intel-camera-sharing
             bundle: dmg
             extension: dmg
           # The driver kit pinned in build.ps1 needs this image's Visual Studio 2026.
@@ -53,7 +53,33 @@ jobs:
           if (!$vs) { throw 'Visual Studio 2026 is required to build with WDK 28000' }
           & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           ./src-tauri/native/windows-camera-output/build.ps1 -OutputDirectory src-tauri/resources/windows-camera
+          cl /nologo /std:c++17 /EHsc /O2 /MT /DUNICODE /D_UNICODE src-tauri/native/windows-camera-output/receiver_test.cpp /Fe:receiver_test.exe /link advapi32.lib ole32.lib uuid.lib mf.lib mfplat.lib mfuuid.lib mfreadwrite.lib windowscodecs.lib
+          if ($LASTEXITCODE) { throw 'Could not compile the webcam test' }
+          & .\receiver_test.exe src-tauri/native/tests/mac-red.jpg
+          if ($LASTEXITCODE) { throw 'Mac camera frame failed Windows webcam verification' }
           ./src-tauri/native/windows-mic/build.ps1 -OutputDirectory src-tauri/resources/windows-mic -TestSign
+      - name: Read video from the installed Windows camera
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          function Invoke-Setup($action) {
+            $setup = Start-Process src-tauri/resources/windows-camera/SpeakUpCameraSetup.exe $action -Wait -PassThru
+            if ($setup.ExitCode) { throw ('Camera setup {0} failed with 0x{1:X8}' -f $action, $setup.ExitCode) }
+          }
+          function Test-Camera($phase) {
+            & .\receiver_test.exe src-tauri/native/tests/mac-red.jpg installed
+            if ($LASTEXITCODE) { throw "Webcam test failed after $phase" }
+          }
+          # Files and settings an interrupted setup can leave behind must not block a retry.
+          New-Item -ItemType Directory -Force "$env:ProgramFiles/SpeakUp Camera" | Out-Null
+          Set-Content "$env:ProgramFiles/SpeakUp Camera/SpeakUpCamera.dll.new" 'partial'
+          Invoke-Setup install
+          Test-Camera 'install'
+          Remove-ItemProperty HKCU:/Software/SpeakUp/Camera Channel
+          Invoke-Setup install
+          Test-Camera 'repair'
+          Invoke-Setup remove
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - name: Keep the driver package for inspection
         if: runner.os == 'Windows'
@@ -67,6 +93,7 @@ jobs:
         run: |
           npm run tauri -- build --bundles app -- --locked
           bash src-tauri/native/mac-camera/package.sh
+          plutil -extract NSCameraUsageDescription raw 'src-tauri/target/release/bundle/macos/SpeakUp!.app/Contents/Info.plist' | grep -q .
       - run: npm run tauri -- build --bundles nsis -- --locked
         if: runner.os == 'Windows'
       - name: Check the Windows installer carries both input installers

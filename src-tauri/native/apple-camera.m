@@ -25,7 +25,19 @@ static BOOL available(AVCaptureDevice *camera) {
 
 void speakup_cameras(void *ctx, DeviceCallback device) {
     @autoreleasepool {
-        for (AVCaptureDevice *camera in cameras()) {
+        NSArray<AVCaptureDevice *> *devices = cameras();
+#if TARGET_OS_OSX
+        // Prefer the MacBook camera on first use, even with Continuity Camera nearby.
+        for (AVCaptureDevice *camera in devices) {
+            if (available(camera) && [camera.deviceType isEqualToString:AVCaptureDeviceTypeBuiltInWideAngleCamera]) {
+                device(ctx, camera.uniqueID.UTF8String, camera.localizedName.UTF8String);
+            }
+        }
+#endif
+        for (AVCaptureDevice *camera in devices) {
+#if TARGET_OS_OSX
+            if ([camera.deviceType isEqualToString:AVCaptureDeviceTypeBuiltInWideAngleCamera]) continue;
+#endif
             if (available(camera)) {
                 device(ctx, camera.uniqueID.UTF8String, camera.localizedName.UTF8String);
             }

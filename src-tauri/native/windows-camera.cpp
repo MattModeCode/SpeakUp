@@ -65,7 +65,7 @@ struct Devices {
         for (UINT32 i = 0; i < count; ++i) {
             auto label = attribute(items[i], MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME);
             auto id = attribute(items[i], MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK);
-            if (id.empty() || label.empty() || _stricmp(label.c_str(), "OBS Virtual Camera") == 0)
+            if (id.empty() || label.empty() || _strnicmp(label.c_str(), "SpeakUp Camera", sizeof("SpeakUp Camera") - 1) == 0)
                 continue;
             visit(items[i], id.c_str(), label.c_str());
         }

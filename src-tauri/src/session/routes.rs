@@ -189,15 +189,13 @@ impl Router {
             }));
     }
 
-    pub(super) fn video(&self, id: u64, receive_only: bool) -> Result<Arc<camera::Video>, String> {
+    pub(super) fn video(&self, id: u64) -> Result<Arc<camera::Video>, String> {
         self.book
             .lock()
             .unwrap()
             .routes
             .get(&id)
-            .filter(|r| {
-                !r.stop.is_cancelled() && (!receive_only || r.direction == Direction::Receive)
-            })
+            .filter(|r| !r.stop.is_cancelled())
             .and_then(|r| r.video.clone())
             .ok_or_else(|| "That camera is no longer shared.".into())
     }
@@ -474,12 +472,13 @@ fn activate(
     }
     tauri::async_runtime::spawn(async move {
         let result = if kind == Media::Camera {
-            if direction == Direction::Receive {
-                return;
-            }
-            let Ok(video) = host.router.video(id, false) else {
+            let Ok(video) = host.router.video(id) else {
                 return;
             };
+            if direction == Direction::Receive {
+                crate::webcam::start(video);
+                return;
+            }
             video
                 .send(&peer.conn, wire, device.expect("validated camera"))
                 .await

@@ -20,7 +20,7 @@ static NSArray<AVCaptureDevice *> *cameras(void) {
 }
 
 static BOOL available(AVCaptureDevice *camera) {
-    return camera.connected && ![camera.localizedName localizedCaseInsensitiveContainsString:@"OBS Virtual Camera"];
+    return camera.connected && [camera.uniqueID caseInsensitiveCompare:@"B02ED366-BA13-4BAC-8466-DAB51414921F"] != NSOrderedSame;
 }
 
 void speakup_cameras(void *ctx, DeviceCallback device) {

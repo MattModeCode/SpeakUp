@@ -275,6 +275,7 @@ impl Host {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Snapshot {
+    webcam: crate::webcam::State,
     role: &'static str,
     phase: &'static str,
     message: Option<String>,
@@ -311,6 +312,7 @@ struct PendingView {
 fn get_state(app: State<'_, App>) -> Snapshot {
     let state = app.0.state.lock().unwrap();
     let mut view = Snapshot {
+        webcam: crate::webcam::state(),
         role: "idle",
         phase: "idle",
         message: state.message.clone(),
@@ -895,24 +897,13 @@ fn decide_route(
 
 #[tauri::command]
 fn camera_frame(app: State<'_, App>, id: String) -> Result<tauri::ipc::Response, String> {
-    let video = app.routing()?.router.video(source_id(&id)?, false)?;
+    let video = app.routing()?.router.video(source_id(&id)?)?;
     Ok(tauri::ipc::Response::new(
         video
             .current()
             .map(|jpeg| jpeg.to_vec())
             .unwrap_or_default(),
     ))
-}
-
-#[tauri::command]
-async fn camera_output(app: State<'_, App>, id: String) -> Result<String, String> {
-    if cfg!(mobile) {
-        return Err("Webcam output requires a desktop.".into());
-    }
-    let video = app.routing()?.router.video(source_id(&id)?, true)?;
-    crate::webcam::open(video)
-        .await
-        .map_err(|err| format!("Could not open the local camera output. {err}"))
 }
 
 #[tauri::command]
@@ -1032,7 +1023,7 @@ pub fn run() {
             decide_route,
             stop_route,
             camera_frame,
-            camera_output,
+            crate::webcam::manage_camera,
             set_route,
             crate::setup::install_microphone
         ])

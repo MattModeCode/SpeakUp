@@ -132,6 +132,10 @@
               </div>
             </div>
             <p class="muted body-small" id="camera-hint"></p>
+            <div class="label-line" id="webcam-line" hidden>
+              <p class="body-small" id="webcam-status" role="status"></p>
+              <button type="button" class="text-button" id="manage-webcam">Camera settings</button>
+            </div>
             <ul id="camera-route-list" class="stack clean-list"></ul>
           </section>
         </div>
@@ -173,6 +177,16 @@
             <div class="form-actions"><button type="button" id="setup-mic" class="ink-button">Set up microphone input</button><button type="button" class="text-button" id="check-mic">Refresh devices</button></div>
             <p id="setup-result" role="status"></p>
           </section>
+          <section class="group" id="webcam-panel" aria-labelledby="webcam-title" hidden>
+            <h2 id="webcam-title" tabindex="-1">SpeakUp Camera</h2>
+            <p class="muted">After setup, apps with camera access can use video you agree to receive. Choose SpeakUp Camera in your calling app. Stop receiving to clear the picture.</p>
+            <p id="webcam-result" role="status"></p>
+            <div class="form-actions">
+              <button type="button" id="setup-webcam" class="ink-button">Set up camera input</button>
+              <button type="button" id="check-webcam" class="text-button">Refresh camera input</button>
+              <button type="button" id="remove-webcam" class="text-button" hidden>Remove camera input</button>
+            </div>
+          </section>
           <section class="group" aria-labelledby="connection-title">
             <h2 id="connection-title">Connection help</h2>
             <details><summary>Shared Wi-Fi or LAN</summary><p>Connect both laptops to the same local network. An invite can use IPv4 or IPv6. If pairing times out, allow SpeakUp! in the system firewall on your trusted network. Guest networks and some hotspots block connections between laptops.</p></details>
@@ -189,15 +203,6 @@
     <div class="video-panel">
       <canvas width="0" height="0" role="img"></canvas>
       <p class="muted body-small" role="status">Waiting for video…</p>
-      <details class="network-options" hidden>
-        <summary>Use as a webcam in other apps</summary>
-        <p class="body-small">Add a Browser source in OBS Studio and paste this private link. Use 1280 × 720, choose the source in Virtual Camera settings and start Virtual Camera. Select OBS Virtual Camera in your calling app.</p>
-        <div class="inline-fields">
-          <button class="chip-button small" type="button">Copy OBS link</button>
-          <input type="text" readonly hidden aria-label="Private OBS link" spellcheck="false">
-        </div>
-        <p class="muted body-small" role="status">The link works on this computer until sharing stops.</p>
-      </details>
     </div>
   </template>
   <template id="source-template">

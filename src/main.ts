@@ -23,7 +23,13 @@ type Route = Volume & {
   id: string; peerId: string; kind: RouteKind; direction: "send" | "receive";
   status: "requested" | "approval" | "active"; level: number; drops: number; bufferMs: number;
 };
+type Webcam = {
+  setup: "checking" | "missing" | "ready" | "approval" | "restart" | "move" | "unavailable" | "unsupported";
+  live: boolean;
+  error: string | null;
+};
 type Session = {
+  webcam: Webcam;
   role: "idle" | "host" | "sender" | "peer";
   phase: string;
   message: string | null;
@@ -91,6 +97,7 @@ const requestTemplate = element<HTMLTemplateElement>("request-template");
 
 let devices: Devices = { mobile: false, cameras: [], interfaces: [], inputs: [], microphones: [], microphoneFeed: null, windows: false, outputName: null };
 let state: Session = {
+  webcam: { setup: "checking", live: false, error: null },
   role: "idle", phase: "idle", message: null, invite: null, output: null, sources: [], pending: [], peers: [], routes: [],
 };
 let noticeText: string | null = null;
@@ -532,6 +539,67 @@ for (const id of ["check-mic", "refresh-microphones"]) {
   });
 }
 
+const setupWebcam = element<HTMLButtonElement>("setup-webcam");
+const removeWebcam = element<HTMLButtonElement>("remove-webcam");
+const checkWebcam = element<HTMLButtonElement>("check-webcam");
+let webcamAction: "install" | "remove" | "check" | null = null;
+let nextCameraCheck = 0;
+
+function renderWebcam() {
+  const { setup, live, error } = state.webcam;
+  const hidden = devices.mobile || setup === "unsupported";
+  element("webcam-panel").hidden = element("webcam-line").hidden = hidden;
+  if (hidden) return;
+
+  const ready = setup === "ready";
+  const messages = {
+    checking: "Checking for SpeakUp Camera…",
+    missing: "Set up SpeakUp Camera to use received video in Zoom, Teams and other apps.",
+    ready: live ? "Video is available through SpeakUp Camera. Select it in your calling app." : "SpeakUp Camera is ready. Receive a camera to send video to apps.",
+    approval: "Approve the camera extension in System Settings if prompted. Waiting for macOS…",
+    restart: "Restart your Mac to finish changing SpeakUp Camera.",
+    move: "Move SpeakUp! to Applications and reopen it to set up the camera.",
+    unavailable: devices.windows ? "Install a build with the Windows camera installer to use SpeakUp Camera."
+      : "SpeakUp Camera needs a signed Mac build with the camera extension. Preview is available.",
+    unsupported: "",
+  };
+  const status = webcamAction === "install" ? "Setting up SpeakUp Camera…"
+    : webcamAction === "remove" ? "Removing SpeakUp Camera…" : error || messages[setup];
+  writeText(element("webcam-status"), status);
+  const instructions = devices.windows ? "Windows 11 may ask for administrator approval."
+    : "Allow the camera extension in System Settings when prompted.";
+  writeText(element("webcam-result"), setup === "missing" && !webcamAction && !error ? instructions : status);
+  writeText(element("manage-webcam"), setup === "missing" ? "Set up camera input" : "Camera settings");
+  writeText(setupWebcam, ready ? "Repair camera input" : "Set up camera input");
+  setupWebcam.hidden = !ready && setup !== "missing";
+  removeWebcam.hidden = !ready;
+  setupWebcam.disabled = removeWebcam.disabled = checkWebcam.disabled = !!webcamAction;
+  if (setup === "approval" && Date.now() >= nextCameraCheck && !webcamAction) void manageCamera("check");
+}
+
+async function manageCamera(action: NonNullable<typeof webcamAction>) {
+  if (webcamAction) return;
+  webcamAction = action;
+  renderWebcam();
+  try {
+    await invoke("manage_camera", { action });
+  } catch (error) {
+    showNotice(errorMessage(error));
+  } finally {
+    nextCameraCheck = Date.now() + 1500;
+    webcamAction = null;
+    renderWebcam();
+  }
+}
+
+element("manage-webcam").addEventListener("click", () => {
+  navigate("settings");
+  element("webcam-title").focus();
+});
+setupWebcam.addEventListener("click", () => void manageCamera("install"));
+removeWebcam.addEventListener("click", () => void manageCamera("remove"));
+checkWebcam.addEventListener("click", () => void manageCamera("check"));
+
 const cameraDevice = element<HTMLSelectElement>("camera-device");
 const cameraAction = element<HTMLButtonElement>("camera-action");
 const cameraNav = element<HTMLButtonElement>("camera-nav");
@@ -541,7 +609,10 @@ document.addEventListener("visibilitychange", () => {
     void changeSession("stop_session");
   }
 });
-element("refresh-cameras").addEventListener("click", () => void refreshDevices());
+element("refresh-cameras").addEventListener("click", () => {
+  void refreshDevices();
+  void manageCamera("check");
+});
 
 function goToCameras() {
   navigate("audio");
@@ -582,7 +653,7 @@ function renderCameraStatus(selected?: Peer) {
   element("audio-channels").hidden = devices.mobile || !state.peers.some((p) => p.audio);
   writeText(element("camera-hint"), !selected?.camera
     ? "Update SpeakUp! on the selected device to share cameras."
-    : "Both devices must agree before video starts. Microphones stay separate.");
+    : "Both devices must agree. The receiver can use the video in other apps. Microphones stay separate.");
 }
 
 function localDevice(kind: RouteKind, direction: string) {
@@ -681,6 +752,7 @@ function renderRoutes() {
   }
   const selected = state.peers.find(p => p.id === peerPicker.value);
   renderCameraStatus(selected);
+  renderWebcam();
   writeText(element("network-time"), selected ? `${selected.rttMs || "<1"} ms round trip` : "");
   writeText(element("playback-note"), devices.windows
     ? "Once you receive audio while sending, Windows keeps local playback on until you stop sending."
@@ -730,7 +802,7 @@ function renderRoutes() {
       if (!camera) details = route.prompt ?? (route.flowing ? details : "Waiting for audio");
     } else if (pending && camera) {
       details = sending
-        ? `${peer} wants to use your camera. Allow video until either device stops sharing?`
+        ? `${peer} wants to use your camera in SpeakUp! and other apps. Share until either device stops?`
         : `${peer} wants to share their camera with you.`;
       if (!canApprove) details = "Select a camera to share.";
     } else if (pending) {
@@ -746,7 +818,7 @@ function renderRoutes() {
     row.stop.setAttribute("aria-label", row.stop.textContent + " · " + title);
     row.approve.setAttribute("aria-label", row.approve.textContent + " · " + title);
     if (active && camera) {
-      row.closePreview ??= attachPreview(row.item, route.id, title, !sending && !devices.mobile);
+      row.closePreview ??= attachPreview(row.item, route.id, title);
     } else if (active && !sending) {
       const mixer = row.mixer ??= makeSource(route, row.mixerList, true);
       writeText(mixer.name, mic ? "Microphone level" : "Speaker level");
@@ -888,6 +960,7 @@ for (let i = 0; i < 31; i++) {
 renderInterfaces();
 renderInputs();
 void refreshDevices();
+void manageCamera("check");
 
 async function poll() {
   if (!busy) await refreshState();

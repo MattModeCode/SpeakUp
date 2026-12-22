@@ -26,8 +26,15 @@ fn main() {
     match target.as_str() {
         "macos" => {
             println!("cargo:rerun-if-changed=native/macos.m");
+            println!("cargo:rerun-if-changed=native/mac-camera/publisher.m");
+            println!("cargo:rerun-if-changed=native/mac-camera/activation.m");
+            println!("cargo:rustc-link-lib=framework=CoreMediaIO");
+            println!("cargo:rustc-link-lib=framework=SystemExtensions");
+            println!("cargo:rustc-link-lib=framework=Security");
             cc::Build::new()
                 .file("native/macos.m")
+                .file("native/mac-camera/publisher.m")
+                .file("native/mac-camera/activation.m")
                 .flag("-fobjc-arc")
                 .flag("-mmacosx-version-min=14.2")
                 .compile("speakup_capture");
@@ -36,15 +43,19 @@ fn main() {
         }
         "windows" => {
             println!("cargo:rerun-if-changed=native/windows.cpp");
+            println!("cargo:rerun-if-changed=native/windows-camera-output");
             println!("cargo:rerun-if-changed=native/windows-camera.cpp");
             cc::Build::new()
                 .cpp(true)
                 .file("native/windows.cpp")
+                .file("native/windows-camera-output/publisher.cpp")
                 .file("native/windows-camera.cpp")
                 .flag_if_supported("/std:c++17")
                 .flag_if_supported("/EHsc")
                 .compile("speakup_capture");
             for library in [
+                "Advapi32",
+                "bcrypt",
                 "Mmdevapi",
                 "Ole32",
                 "Shell32",

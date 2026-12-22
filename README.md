@@ -21,14 +21,13 @@ Pairing alone never starts video. SpeakUp! sends video over the existing encrypt
 
 ### Use the received camera in Zoom, Teams or a recorder
 
-Only the receiving computer needs [OBS Studio](https://obsproject.com/download). Skip these steps for the in-app preview.
+Set up **SpeakUp Camera** once on the receiving computer. Either the host or the joining device can receive video. Skip setup to use the in-app preview alone.
 
-1. Below the incoming preview, expand **Use as a webcam in other apps** and choose **Copy OBS link**.
-2. In OBS, add a [Browser source](https://obsproject.com/kb/browser-source). Paste the link into **URL** and set the width to 1280 and height to 720.
-3. Open [Virtual Camera settings](https://obsproject.com/kb/virtual-camera-guide) in OBS. Choose **Source** and select that Browser source so other scenes stay private. Choose **Start Virtual Camera**.
-4. Select **OBS Virtual Camera** in your calling or recording app. Leave OBS and SpeakUp! running.
+1. In **Settings → SpeakUp Camera**, choose **Set up camera input**. On Windows 11 x64, approve the installer. On Mac, use a signed and provisioned build in Applications and allow its camera extension in System Settings. The ad hoc Mac test builds support sharing and preview only.
+2. Request or accept the other device’s camera and keep SpeakUp! open. In your calling app’s camera menu, choose **SpeakUp Camera**. [Windows adds “Windows Virtual Camera” to the name](https://learn.microsoft.com/en-us/windows/win32/api/mfvirtualcamera/nf-mfvirtualcamera-mfcreatevirtualcamera). Restart the calling app if it cached the old device list. Some apps restrict virtual cameras.
+3. Use **Stop receiving** to clear the picture. Once installed, the camera stays on the device list. Any app with camera access can use incoming video during an approved share. When idle or disconnected the output goes black. A microphone is a separate input.
 
-The link works only on the receiving computer. Keep it private. Any local app with the link can read the video until the route ends. Paste a new link into OBS each time you connect. Stop the virtual camera in OBS when finished.
+To refresh, repair or remove the input, return to **Settings → SpeakUp Camera**. On Windows, removal applies to your account. The shared media source stays installed for other users. After every user has removed their input, an administrator can run `windows-camera\SpeakUpCameraSetup.exe remove-server` from the installation directory to unregister and delete the shared DLL before uninstalling SpeakUp!. The camera works independently of microphone drivers and needs no test mode.
 
 ### Speakers and microphones
 
@@ -109,7 +108,29 @@ npm run tauri -- dev
 
 To include the virtual microphone in a local installer, build its package first. On macOS run `bash src-tauri/native/mac-microphone/package.sh`. On Windows use a Visual Studio 2026 x64 developer shell with the WDK component and NuGet, then run `./src-tauri/native/windows-mic/build.ps1 -OutputDirectory src-tauri/resources/windows-mic -TestSign`. The desktop CI workflow runs these steps before bundling.
 
-Build installers on the corresponding platform with `npm run tauri -- build --bundles dmg -- --locked` on macOS or `npm run tauri -- build --bundles nsis -- --locked` on Windows. Desktop CI stages unsigned installer artifacts for testing. The hardware qualification record tracks readiness for distribution.
+### Build the desktop camera input
+
+**Windows 11 x64**. From the same developer shell, run these commands with Git, NuGet and the Windows 11 SDK installed. The build fetches the pinned [Microsoft virtual camera media source](https://github.com/microsoft/Windows-Camera/tree/626f8b19c5f367602f2e89c6b314573d3776c9df/Samples/VirtualCamera) and embeds the modified DLL and licence in the camera setup helper.
+
+```powershell
+./src-tauri/native/windows-camera-output/build.ps1 -OutputDirectory src-tauri/resources/windows-camera
+npm run tauri -- build --bundles nsis -- --locked
+```
+
+**macOS 14.2 or later**. Build the app first, then embed the [Core Media I/O camera extension](https://developer.apple.com/documentation/coremediaio/creating-a-camera-extension-with-core-media-i-o), sign both bundles and package the DMG.
+
+```sh
+npm run tauri -- build --bundles app -- --locked
+bash src-tauri/native/mac-camera/package.sh
+```
+
+By default this creates an ad hoc DMG for testing sharing and preview. For a build that can activate the extension, set these environment variables before running the packaging script.
+
+- `SPEAKUP_CAMERA_SIGN_IDENTITY` — Developer ID Application identity in the keychain
+- `SPEAKUP_TEAM_ID` — the same Apple developer team for both bundles
+- `SPEAKUP_APP_PROFILE` and `SPEAKUP_CAMERA_PROFILE` — absolute paths to Developer ID provisioning profiles for `com.mattmodecode.speakup` and `com.mattmodecode.speakup.camera` respectively
+
+Enable the System Extension installation capability for the app and the shared app group `TEAMID.com.mattmodecode.speakup.camera` for both identifiers, substituting your team ID. Match the two checked-in entitlements files. Use signed microphone packages if bundling them. Before distribution, notarize the signed DMG with `xcrun notarytool submit`, staple it with `xcrun stapler staple` and verify [activation from Applications](https://developer.apple.com/documentation/systemextensions/installing-system-extensions-and-drivers) on a clean Mac. Keep profiles and signing credentials outside the repository.
 
 ## Audio checks
 
@@ -140,7 +161,7 @@ The end-to-end acceptance targets are p95 ≤60 ms over clean Wi-Fi and p95 ≤4
 | Virtual microphone setup, repair, upgrade and removal on clean Windows and Mac systems | Pending signed installers and physical systems |
 | Mac ↔ Windows simultaneous cameras, audio isolation, unplug and permission denial | Pending physical devices |
 | iPhone camera to desktop and reverse preview, foreground exit and rejoin | Pending signed device build |
-| OBS Virtual Camera in Zoom and Teams, source cleared after stop and disconnect | Pending physical devices and calling apps |
+| SpeakUp Camera setup, repair and removal, selection in Zoom and Teams, black output after stop and disconnect | Pending signed Mac build, Windows installation and calling apps |
 | Four simultaneous sources for 30 minutes | Pending physical devices |
 
 For each network direction, use a two-channel acquisition rig with one channel recording a calibrated reference pulse at source playback and the other recording the host’s wired output. Capture at least 100 pulses, subtract measured fixture delay, and record the median and p95. For one-way speaker shares, check local suppression with a microphone or electrical monitor. For two-way shares, verify return audio is audible, never recaptured and uninterrupted when one direction stops. With four sources, record drop counters, interruptions, and buffer drift. Record OS versions, audio devices, connection type, and result for each test. Repeat with sender exit and forced termination, cable removal, permission denial, and output route changes. Before releasing signed installers, complete the physical tests on both platforms and configure signing and notarization.

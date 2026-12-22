@@ -55,7 +55,6 @@ pub fn devices() -> Vec<Device> {
 }
 
 pub struct Video {
-    pub output: tokio::sync::OnceCell<String>,
     stop: CancellationToken,
     latest: watch::Sender<Option<(Instant, Bytes)>>,
 }
@@ -63,7 +62,6 @@ pub struct Video {
 impl Video {
     pub fn new(stop: CancellationToken) -> Self {
         Self {
-            output: Default::default(),
             stop,
             latest: watch::Sender::new(None),
         }
@@ -76,11 +74,20 @@ impl Video {
     }
 
     pub fn current(&self) -> Option<Bytes> {
+        self.frame().map(|(_, jpeg)| jpeg)
+    }
+
+    #[cfg(any(test, windows, target_os = "macos"))]
+    pub fn stopped(&self) -> bool {
+        self.stop.is_cancelled()
+    }
+
+    pub fn frame(&self) -> Option<(Instant, Bytes)> {
         self.latest
             .borrow()
             .as_ref()
             .filter(|(time, _)| time.elapsed() < FRESH && !self.stop.is_cancelled())
-            .map(|(_, jpeg)| jpeg.clone())
+            .cloned()
     }
 
     fn capture(&self, device: String) -> Result<(), String> {
@@ -183,10 +190,6 @@ impl Video {
                 if let Ok(jpeg) = data { self.publish(jpeg.into()); }
             }
         }
-    }
-
-    pub fn cancelled(&self) -> impl std::future::Future<Output = ()> + '_ {
-        self.stop.cancelled()
     }
 }
 

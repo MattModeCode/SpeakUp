@@ -18,11 +18,11 @@ jobs:
       matrix:
         include:
           - runner: macos-15
-            artifact: macos-arm64
+            artifact: macos-arm64-camera-preview-only
             bundle: dmg
             extension: dmg
           - runner: macos-15-intel
-            artifact: macos-intel
+            artifact: macos-intel-camera-preview-only
             bundle: dmg
             extension: dmg
           # The driver kit pinned in build.ps1 needs this image's Visual Studio 2026.
@@ -41,11 +41,10 @@ jobs:
       - run: rustup update stable
       - run: npm ci
       - run: npm run build
-      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - name: Build macOS microphone installer
         if: runner.os == 'macOS'
         run: bash src-tauri/native/mac-microphone/package.sh
-      - name: Build Windows microphone driver and installer
+      - name: Build Windows microphone and camera installers
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -53,7 +52,9 @@ jobs:
           $vs = & $vswhere -latest -products '*' -version '[18.0,19.0)' -property installationPath
           if (!$vs) { throw 'Visual Studio 2026 is required to build with WDK 28000' }
           & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          ./src-tauri/native/windows-camera-output/build.ps1 -OutputDirectory src-tauri/resources/windows-camera
           ./src-tauri/native/windows-mic/build.ps1 -OutputDirectory src-tauri/resources/windows-mic -TestSign
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - name: Keep the driver package for inspection
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7
@@ -61,8 +62,14 @@ jobs:
           name: speakup-windows-mic-driver
           path: src-tauri/resources/windows-mic/
           if-no-files-found: error
-      - run: npm run tauri -- build --bundles ${{ matrix.bundle }} -- --locked
-      - name: Check the Windows installer carries the microphone driver
+      - name: Embed and verify the macOS camera extension
+        if: runner.os == 'macOS'
+        run: |
+          npm run tauri -- build --bundles app -- --locked
+          bash src-tauri/native/mac-camera/package.sh
+      - run: npm run tauri -- build --bundles nsis -- --locked
+        if: runner.os == 'Windows'
+      - name: Check the Windows installer carries both input installers
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -73,6 +80,7 @@ jobs:
           foreach ($file in 'SpeakUpMic.sys', 'SpeakUpMic.inf', 'SpeakUpMic.cat', 'SpeakUpMicSetup.exe', 'SpeakUpTest.cer') {
             if (!($listing | Select-String -SimpleMatch "windows-mic\$file")) { throw "The installer is missing windows-mic\$file" }
           }
+          if (!($listing | Select-String -SimpleMatch "windows-camera\SpeakUpCameraSetup.exe")) { throw 'Missing camera installer' }
           $script = Get-ChildItem src-tauri/target/release/nsis -Recurse -Filter installer.nsi | Select-Object -First 1
           if (!$script) { throw 'The generated installer.nsi was not found' }
           Select-String -Path $script.FullName -Pattern 'InstallDir|StrCpy \$INSTDIR|define PRODUCTNAME|define INSTALLMODE' | ForEach-Object Line

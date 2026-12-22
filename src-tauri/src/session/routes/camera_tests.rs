@@ -243,64 +243,83 @@ fn invalid_camera_frames_never_reach_preview() {
     assert_eq!(video.current().as_deref(), Some(JPEG));
 }
 
-async fn get(addr: &str, host: &str, path: &str) -> Vec<u8> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let mut socket = tokio::net::TcpStream::connect(addr).await.unwrap();
-    socket
-        .write_all(format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes())
-        .await
-        .unwrap();
-    let mut response = Vec::new();
-    tokio::time::timeout(Duration::from_secs(3), socket.read_to_end(&mut response))
-        .await
-        .unwrap()
-        .unwrap();
-    response
-}
-
 #[tokio::test]
-async fn obs_source_only_serves_approved_video_until_disconnect() {
+async fn native_webcam_releases_on_disable_stall_and_disconnect() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+
+    static OPEN: AtomicBool = AtomicBool::new(false);
+    static WRITES: AtomicUsize = AtomicUsize::new(0);
+
+    struct MockSink;
+    impl crate::webcam::Sink for MockSink {
+        fn open() -> Result<Self, String> {
+            assert!(!OPEN.swap(true, SeqCst));
+            Ok(Self)
+        }
+        fn write(&mut self, jpeg: &[u8]) -> Result<(), String> {
+            assert_eq!(jpeg, JPEG);
+            WRITES.fetch_add(1, SeqCst);
+            Ok(())
+        }
+    }
+    impl Drop for MockSink {
+        fn drop(&mut self) {
+            OPEN.store(false, SeqCst);
+        }
+    }
+
     let mut pair = Pair::new(Some(CameraMode::Desktop)).await;
     let route = pair.offer(2, Direction::Send).await;
     decide(pair.host.clone(), route, true, None).unwrap();
     assert!(matches!(pair.control().await, Control::Accept(2)));
-    let video = pair.host.router.book.lock().unwrap().routes[&route]
-        .video
-        .clone()
-        .unwrap();
-    let url = crate::webcam::open(video.clone()).await.unwrap();
-    assert!(url.starts_with("http://127.0.0.1:"));
-    let (addr, path) = url
-        .strip_prefix("http://")
-        .unwrap()
-        .split_once('/')
-        .unwrap();
-    assert!(get(addr, addr, path).await.starts_with(b"HTTP/1.1 200"));
-    let frame = format!("{path}frame");
+    let (video, stop) = {
+        let book = pair.host.router.book.lock().unwrap();
+        let route = &book.routes[&route];
+        (route.video.clone().unwrap(), route.stop.clone())
+    };
+    // Also release the blocking worker if an assertion unwinds the test.
+    let _guard = stop.drop_guard();
+    let enabled = Arc::new(AtomicBool::new(true));
+    let live = Arc::new(AtomicBool::new(false));
+    let worker = {
+        let (video, enabled, live) = (video.clone(), enabled.clone(), live.clone());
+        tokio::task::spawn_blocking(move || {
+            crate::webcam::drive::<MockSink>(
+                &video,
+                || enabled.load(SeqCst),
+                |status| {
+                    live.store(status.transpose().unwrap().is_some(), SeqCst);
+                },
+            );
+        })
+    };
+
     let source = crate::camera::Video::new(CancellationToken::new());
     source.publish(bytes::Bytes::from_static(JPEG));
     tokio::select! {
         result = source.transmit(&pair.conn, 2) => panic!("unexpected transmitter exit: {result:?}"),
-        _ = eventually(|| video.current().is_some()) => {}
+        _ = eventually(|| live.load(SeqCst) && WRITES.load(SeqCst) > 0) => {}
     }
-    let response = get(addr, addr, &frame).await;
-    assert!(response.starts_with(b"HTTP/1.1 200"));
-    assert!(response.ends_with(JPEG));
-    for (host, requested) in [(addr, "wrong/frame"), ("example.com", frame.as_str())] {
-        let denied = get(addr, host, requested).await;
-        assert!(denied.starts_with(b"HTTP/1.1 404"));
-        assert!(!denied.ends_with(JPEG));
-    }
+    enabled.store(false, SeqCst);
+    eventually(|| !OPEN.load(SeqCst) && !live.load(SeqCst)).await;
+    assert!(video.current().is_some());
+    let writes = WRITES.load(SeqCst);
+    pair.frame(2).await;
+    eventually(|| video.current().is_none()).await;
+    assert_eq!(WRITES.load(SeqCst), writes);
+
+    enabled.store(true, SeqCst);
+    pair.frame(2).await;
+    eventually(|| live.load(SeqCst) && WRITES.load(SeqCst) > writes).await;
+    eventually(|| video.current().is_none() && !OPEN.load(SeqCst) && !live.load(SeqCst)).await;
+
+    pair.frame(2).await;
+    eventually(|| live.load(SeqCst) && OPEN.load(SeqCst)).await;
     pair.conn.close(0u8.into(), b"disconnect");
-    tokio::time::timeout(Duration::from_secs(3), video.cancelled())
+    tokio::time::timeout(Duration::from_secs(3), worker)
         .await
+        .unwrap()
         .unwrap();
+    assert!(!OPEN.load(SeqCst));
     assert!(video.current().is_none());
-    tokio::time::timeout(Duration::from_secs(3), async {
-        while tokio::net::TcpStream::connect(addr).await.is_ok() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .expect("OBS listener closed");
 }

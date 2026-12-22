@@ -64,7 +64,7 @@ jobs:
         shell: pwsh
         run: |
           function Invoke-Setup($action) {
-            $setup = Start-Process src-tauri/resources/windows-camera/SpeakUpCameraSetup.exe $action -Wait -PassThru
+            $setup = Start-Process (Resolve-Path src-tauri/resources/windows-camera/SpeakUpCameraSetup.exe) $action -Wait -PassThru
             if ($setup.ExitCode) { throw ('Camera setup {0} failed with 0x{1:X8}' -f $action, $setup.ExitCode) }
           }
           function Test-Camera($phase) {

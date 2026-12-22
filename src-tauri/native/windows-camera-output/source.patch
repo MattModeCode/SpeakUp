@@ -1,5 +1,5 @@
 diff --git a/SimpleMediaSource.cpp b/SimpleMediaSource.cpp
-index 3b65b2b..28a01f3 100644
+index 3b65b2b..e1f5203 100644
 --- a/SimpleMediaSource.cpp
 +++ b/SimpleMediaSource.cpp
 @@ -26,0 +27,5 @@ namespace winrt::WindowsSample::implementation
@@ -8,9 +8,6 @@ index 3b65b2b..28a01f3 100644
 +        RETURN_IF_NULL_ALLOC(generator);
 +        RETURN_IF_FAILED(generator->Connect(pAttributes));
 +
-@@ -37 +42 @@ namespace winrt::WindowsSample::implementation
--            m_streamList[i] = ptr.detach();
-+            m_streamList[i].attach(ptr.detach());
 @@ -39,0 +45 @@ namespace winrt::WindowsSample::implementation
 +            m_streamList[i]->m_spFrameGenerator = wistd::move(generator);
 diff --git a/SimpleMediaStream.cpp b/SimpleMediaStream.cpp

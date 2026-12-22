@@ -54,6 +54,7 @@ async fn simultaneous_speakers_and_microphones_are_isolated_in_both_directions()
             ethernet_hint: true,
             token: invite.token,
             routing: Some(1),
+            camera: None,
             name: "Guest".into(),
         },
     )
@@ -77,6 +78,7 @@ async fn simultaneous_speakers_and_microphones_are_isolated_in_both_directions()
         recv,
         stop_pair.clone(),
         false,
+        None,
     ));
     until(|| {
         [&a, &b]
@@ -117,6 +119,7 @@ async fn simultaneous_speakers_and_microphones_are_isolated_in_both_directions()
             let slots = match kind {
                 Media::Speaker => &receiver.slots,
                 Media::Microphone => &receiver.router.mic_slots,
+                Media::Camera => unreachable!("video does not use audio mixer slots"),
             };
             until(|| {
                 slots

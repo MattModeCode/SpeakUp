@@ -1,5 +1,5 @@
 {
   "bundle": {
-    "resources": { "resources/windows-mic": "windows-mic" }
+    "resources": { "resources/windows-mic": "windows-mic", "resources/windows-camera": "windows-camera" }
   }
 }

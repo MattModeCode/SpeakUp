@@ -8,6 +8,7 @@
 </head>
 <body>
   <svg aria-hidden="true" class="svg-definitions" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="camera-icon" viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4"/></symbol>
     <symbol id="mixer-icon" viewBox="0 0 24 24"><path d="M5 3v6m0 4v8M12 3v10m0 4v4M19 3v2m0 4v12M3 9h4m3 8h4m3-12h4"/></symbol>
     <symbol id="settings-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="7"/></symbol>
     <symbol id="link-icon" viewBox="0 0 24 24"><path d="m10 13 4-4m-5 7-2 2a3.5 3.5 0 0 1-5-5l4-4a3.5 3.5 0 0 1 5 0m2-1 2-2a3.5 3.5 0 0 1 5 5l-4 4a3.5 3.5 0 0 1-5 0"/></symbol>
@@ -22,11 +23,16 @@
       <div class="brand"><svg aria-hidden="true" viewBox="0 0 36 36"><path d="M4 15v6m7-11v16M18 4v28m7-21v14m7-10v6"/></svg>SpeakUp!</div>
       <nav aria-label="Main navigation">
         <button id="audio-nav" type="button" aria-controls="audio-page" aria-current="page"><svg aria-hidden="true"><use href="#mixer-icon"/></svg>Session<span id="rail-badge" class="rail-badge" hidden></span></button>
+        <button id="camera-nav" type="button" aria-controls="camera-routes" hidden><svg aria-hidden="true"><use href="#camera-icon"/></svg>Cameras<span id="camera-badge" class="rail-badge" hidden></span></button>
         <button id="settings-nav" type="button" aria-controls="settings-page"><svg aria-hidden="true"><use href="#settings-icon"/></svg>Settings</button>
       </nav>
       <span id="rail-status" role="status">Offline</span>
     </header>
     <main id="main" class="main" tabindex="-1">
+      <div class="camera-banner" id="camera-banner" hidden>
+        <span role="status" id="camera-status"></span>
+        <button class="chip-button small" type="button" id="camera-action"></button>
+      </div>
       <section id="audio-page" class="page" aria-label="Session">
         <header class="page-head" id="session-head" hidden>
           <h1 id="audio-title" class="headline" tabindex="-1">Session mixer</h1>
@@ -36,7 +42,7 @@
         <div id="idle-panel">
           <div class="intro">
             <h1 tabindex="-1" id="welcome">Connect devices</h1>
-            <p id="intro-copy">Share system audio and microphones in both directions over a private, peer-to-peer connection.</p>
+            <p id="intro-copy">Share cameras, system audio and microphones in both directions over a private, peer-to-peer connection.</p>
             <div class="scope" aria-hidden="true">
               <svg id="signal" viewBox="0 0 400 176" preserveAspectRatio="none"></svg>
             </div>
@@ -72,6 +78,7 @@
             <div><span>Speaker output</span><strong id="local-output">System default</strong></div>
             <div><span>Microphone</span><strong id="local-input">Checking devices…</strong></div>
             <div><span>Virtual microphone</span><button id="mic-settings" class="text-button" type="button">Manage input</button></div>
+            <div id="local-camera" hidden><span>Camera</span><button id="camera-settings" class="text-button" type="button">Camera settings</button></div>
           </section>
         </div>
         <div id="host-panel" class="panel-stack" hidden>
@@ -89,7 +96,7 @@
             <label for="route-peer">Paired device</label><select id="route-peer"></select>
             <span id="network-time" class="muted body-small"></span>
           </div>
-          <div class="channels">
+          <div class="channels" id="audio-channels">
             <section id="speaker-routes" class="group channel" aria-labelledby="speaker-routes-title">
               <h2 id="speaker-routes-title">Speakers</h2>
               <p class="muted body-small" id="speaker-output">System default output</p>
@@ -113,6 +120,25 @@
               </div>
             </section>
           </div>
+          <section id="camera-routes" class="group channel" aria-labelledby="camera-routes-title">
+            <div class="label-line">
+              <h2 id="camera-routes-title" tabindex="-1">Cameras</h2>
+              <button id="refresh-cameras" type="button" class="text-button">Refresh cameras</button>
+            </div>
+            <div class="camera-controls">
+              <select id="camera-device" aria-label="Your camera"></select>
+              <div id="camera-actions" class="route-actions">
+                <button type="button" class="chip-button" data-direction="send">Offer my camera</button>
+                <button type="button" class="chip-button" data-direction="receive">Request camera</button>
+              </div>
+            </div>
+            <p class="muted body-small" id="camera-hint"></p>
+            <div class="label-line" id="webcam-line" hidden>
+              <p class="body-small" id="webcam-status" role="status"></p>
+              <button type="button" class="text-button" id="manage-webcam">Camera settings</button>
+            </div>
+            <ul id="camera-route-list" class="stack clean-list"></ul>
+          </section>
         </div>
           <section id="wired-panel" aria-labelledby="mixer-title" hidden>
             <header class="mixer-heading">
@@ -152,6 +178,16 @@
             <div class="form-actions"><button type="button" id="setup-mic" class="ink-button">Set up microphone input</button><button type="button" class="text-button" id="check-mic">Refresh devices</button></div>
             <p id="setup-result" role="status"></p>
           </section>
+          <section class="group" id="webcam-panel" aria-labelledby="webcam-title" hidden>
+            <h2 id="webcam-title" tabindex="-1">SpeakUp Camera</h2>
+            <p class="muted" id="webcam-help">After setup, apps with camera access can use video you agree to receive. Choose SpeakUp Camera in your calling app. Stop receiving to clear the picture.</p>
+            <p id="webcam-result" role="status"></p>
+            <div class="form-actions">
+              <button type="button" id="setup-webcam" class="ink-button">Set up camera input</button>
+              <button type="button" id="check-webcam" class="text-button">Refresh camera input</button>
+              <button type="button" id="remove-webcam" class="text-button" hidden>Remove camera input</button>
+            </div>
+          </section>
           <section class="group" aria-labelledby="connection-title">
             <h2 id="connection-title">Connection help</h2>
             <details><summary>Shared Wi-Fi or LAN</summary><p>Connect both laptops to the same local network. An invite can use IPv4 or IPv6. If pairing times out, allow SpeakUp! in the system firewall on your trusted network. Guest networks and some hotspots block connections between laptops.</p></details>
@@ -164,6 +200,12 @@
       </section>
     </main>
   </div>
+  <template id="video-template">
+    <div class="video-panel">
+      <canvas width="0" height="0" role="img"></canvas>
+      <p class="muted body-small" role="status">Waiting for video…</p>
+    </div>
+  </template>
   <template id="source-template">
     <li class="ticket audio-source">
       <div class="source-heading"><svg class="source-symbol" aria-hidden="true"><use/></svg><div class="source-identity"><h3 class="title"></h3><p class="source-detail body-small"></p></div></div>

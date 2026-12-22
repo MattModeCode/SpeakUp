@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>com.mattmodecode.speakup.camera</string>
+    <key>CFBundleName</key><string>SpeakUp Camera</string>
+    <key>CFBundleDisplayName</key><string>SpeakUp Camera</string>
+    <key>CFBundleExecutable</key><string>SpeakUpCamera</string>
+    <key>CFBundlePackageType</key><string>SYSX</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>LSMinimumSystemVersion</key><string>14.2</string>
+    <key>NSSystemExtensionUsageDescription</key>
+    <string>SpeakUp Camera lets camera apps use video you accept from a paired device.</string>
+    <key>CMIOExtension</key>
+    <dict>
+        <key>CMIOExtensionMachServiceName</key>
+        <string>TEAMID.com.mattmodecode.speakup.camera</string>
+    </dict>
+    <key>SpeakUpTeamID</key><string>TEAMID</string>
+</dict>
+</plist>

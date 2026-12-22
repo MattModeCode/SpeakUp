@@ -7,3 +7,5 @@
 !/src-tauri/resources/macos-mic/.gitkeep
 /src-tauri/resources/windows-mic/*
 !/src-tauri/resources/windows-mic/.gitkeep
+/src-tauri/resources/windows-camera/*
+!/src-tauri/resources/windows-camera/.gitkeep

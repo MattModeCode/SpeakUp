@@ -1,0 +1,133 @@
+diff --git a/SimpleMediaSource.cpp b/SimpleMediaSource.cpp
+index 3b65b2b..fda788a 100644
+--- a/SimpleMediaSource.cpp
++++ b/SimpleMediaSource.cpp
+@@ -39,0 +40,4 @@ namespace winrt::WindowsSample::implementation
++            auto& generator = m_streamList[i]->m_spFrameGenerator;
++            generator = wil::make_unique_nothrow<SimpleFrameGenerator>();
++            RETURN_IF_NULL_ALLOC(generator);
++            RETURN_IF_FAILED(generator->Connect(pAttributes));
+diff --git a/SimpleMediaStream.cpp b/SimpleMediaStream.cpp
+index 081168c..f075879 100644
+--- a/SimpleMediaStream.cpp
++++ b/SimpleMediaStream.cpp
+@@ -7,2 +7,2 @@
+-#define NUM_IMAGE_ROWS 480
+-#define NUM_IMAGE_COLS 640
++#define NUM_IMAGE_ROWS speakup::height
++#define NUM_IMAGE_COLS speakup::width
+@@ -32 +32 @@ namespace winrt::WindowsSample::implementation
+-        const uint32_t NUM_MEDIATYPES = 2;
++        const uint32_t NUM_MEDIATYPES = 1;
+@@ -50,13 +49,0 @@ namespace winrt::WindowsSample::implementation
+-        RETURN_IF_FAILED(MFCreateMediaType(&spMediaType));
+-        spMediaType->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+-        spMediaType->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32);
+-        spMediaType->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+-        spMediaType->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE);
+-        MFSetAttributeSize(spMediaType.get(), MF_MT_FRAME_SIZE, NUM_IMAGE_COLS, NUM_IMAGE_ROWS);
+-        MFSetAttributeRatio(spMediaType.get(), MF_MT_FRAME_RATE, 30, 1);
+-        // frame size * pixle bit size * framerate
+-        bitrate = (uint32_t)(NUM_IMAGE_COLS * NUM_IMAGE_ROWS * 4 * 8* 30);
+-        spMediaType->SetUINT32(MF_MT_AVG_BITRATE, bitrate);
+-        MFSetAttributeRatio(spMediaType.get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+-        mediaTypeList[1] = spMediaType.detach();
+-
+@@ -213 +200,2 @@ namespace winrt::WindowsSample::implementation
+-        RETURN_IF_FAILED(m_spFrameGenerator->CreateFrame(pbuf, bufferLength, pitch, m_rgbMask));
++        HRESULT frameResult = pbuf == bufferStart
++            ? m_spFrameGenerator->CreateFrame(pbuf, bufferLength, pitch, m_rgbMask) : E_INVALIDARG;
+@@ -215,0 +204 @@ namespace winrt::WindowsSample::implementation
++        RETURN_IF_FAILED(frameResult);
+diff --git a/VirtualCameraMediaSourceActivate.cpp b/VirtualCameraMediaSourceActivate.cpp
+index fd491af..ecd7278 100644
+--- a/VirtualCameraMediaSourceActivate.cpp
++++ b/VirtualCameraMediaSourceActivate.cpp
+@@ -14,77 +14,3 @@ namespace winrt::WindowsSample::implementation
+-        bool bIsWrappingCamera = false;
+-        wil::unique_cotaskmem_string spwszPhysicalSymLink;
+-        UINT32 vCamKind = 0;
+-        UINT32 cch = 0;
+-        wil::com_ptr_nothrow<IMFCollection> spCollection;
+-        wil::com_ptr_nothrow<IMFMediaSource> spMediaSource;
+-
+-        if (m_spActivateAttributes)
+-        {
+-            if (SUCCEEDED(m_spActivateAttributes->GetUINT32(VCAM_KIND, &vCamKind)))
+-            {
+-                DEBUG_MSG(L"Set VirtualCameraKind: %i", vCamKind);
+-            }
+-            if (SUCCEEDED(m_spActivateAttributes->GetUnknown(MF_VIRTUALCAMERA_ASSOCIATED_CAMERA_SOURCES, IID_PPV_ARGS(&spCollection))))
+-            {
+-                DEBUG_MSG(L"Initialize using the MF_VIRTUALCAMERA_ASSOCIATED_CAMERA_SOURCES");
+-
+-                DWORD cElementCount = 0;
+-                wil::com_ptr_nothrow<IMFActivate> spActivate;
+-                wil::com_ptr_nothrow<IUnknown> spUnknown;
+-
+-                // check if there is 1 and only 1 physical camera we are wrapping
+-                RETURN_IF_FAILED(spCollection->GetElementCount(&cElementCount));
+-                RETURN_HR_IF(MF_E_UNEXPECTED, cElementCount != 1);
+-
+-                RETURN_IF_FAILED(spCollection->GetElement(0, &spUnknown));
+-                RETURN_IF_FAILED(spUnknown->QueryInterface(IID_PPV_ARGS(&spActivate)));
+-                RETURN_IF_FAILED(spActivate->ActivateObject(IID_PPV_ARGS(&spMediaSource)));
+-                bIsWrappingCamera = true;
+-            }
+-            else if(SUCCEEDED(m_spActivateAttributes->GetAllocatedString(VCAM_DEVICE_INFO, &spwszPhysicalSymLink, &cch)))
+-            {
+-                DEBUG_MSG(L"Initialize using the explicitly provided deviceSymLink: %s", spwszPhysicalSymLink.get());
+-
+-                // look at hardware camera specified and extract stream descriptors
+-                wil::com_ptr_nothrow<IMFAttributes> spDeviceAttributes;
+-                RETURN_IF_FAILED(MFCreateAttributes(&spDeviceAttributes, 2));
+-                RETURN_IF_FAILED(spDeviceAttributes->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID));
+-                RETURN_IF_FAILED(spDeviceAttributes->SetString(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, spwszPhysicalSymLink.get()));
+-                RETURN_IF_FAILED(MFCreateDeviceSource(spDeviceAttributes.get(), &spMediaSource));
+-                bIsWrappingCamera = true;
+-            }
+-        }
+-
+-        if (bIsWrappingCamera)
+-        {
+-            if (vCamKind == (UINT32)VirtualCameraKind::BasicCameraWrapper)
+-            {
+-                DEBUG_MSG(L"Activate HWMediaSource");
+-                m_spHWMediaSrc = winrt::make_self<winrt::WindowsSample::implementation::HWMediaSource>();
+-                RETURN_IF_FAILED(m_spHWMediaSrc->Initialize(this, spMediaSource.get()));
+-                RETURN_IF_FAILED(m_spHWMediaSrc->QueryInterface(riid, ppv));
+-            }
+-            else if (vCamKind == (UINT32)VirtualCameraKind::AugmentedCameraWrapper)
+-            {
+-                DEBUG_MSG(L"Activate AugmentedMediaSource");
+-                m_spAugmentedMediaSrc = winrt::make_self<winrt::WindowsSample::implementation::AugmentedMediaSource>();
+-                RETURN_IF_FAILED(m_spAugmentedMediaSrc->Initialize(this, spMediaSource.get()));
+-                RETURN_IF_FAILED(m_spAugmentedMediaSrc->QueryInterface(riid, ppv));
+-            }
+-            else
+-            {
+-                DEBUG_MSG(L"Attempting to activate virtual camera with an unknown virtual camera kind to wrap an existing camera");
+-                return ERROR_BAD_CONFIGURATION;
+-            }
+-        }
+-        else if (vCamKind == (UINT32)VirtualCameraKind::Synthetic)
+-        {
+-            DEBUG_MSG(L"Activate SimpleMediaSource");
+-            m_spSimpleMediaSrc = winrt::make_self<winrt::WindowsSample::implementation::SimpleMediaSource>();
+-            RETURN_IF_FAILED(m_spSimpleMediaSrc->Initialize(this));
+-            RETURN_IF_FAILED(m_spSimpleMediaSrc->QueryInterface(riid, ppv));
+-        }
+-        else
+-        {
+-            return ERROR_BAD_CONFIGURATION;
+-        }
++        m_spSimpleMediaSrc = winrt::make_self<winrt::WindowsSample::implementation::SimpleMediaSource>();
++        RETURN_IF_FAILED(m_spSimpleMediaSrc->Initialize(this));
++        RETURN_IF_FAILED(m_spSimpleMediaSrc->QueryInterface(riid, ppv));
+diff --git a/VirtualCameraMediaSourceActivate.h b/VirtualCameraMediaSourceActivate.h
+index 08c714f..8819a78 100644
+--- a/VirtualCameraMediaSourceActivate.h
++++ b/VirtualCameraMediaSourceActivate.h
+@@ -11 +11 @@ namespace winrt::WindowsSample::implementation
+-    struct __declspec(uuid("7B89B92E-FE71-42D0-8A41-E137D06EA184"))
++    struct __declspec(uuid("9A582752-6BA2-47CC-82DB-44F72D95B28D"))

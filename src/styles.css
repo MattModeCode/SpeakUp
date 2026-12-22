@@ -151,11 +151,12 @@ select, input:not([type="checkbox"]):not([type="range"]) {
 .routed-choice input { accent-color: var(--accent); }
 .setup .primary { margin-top: var(--space-xs); height: 42px; font-size: 14px; }
 .local {
-  grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr 0.73fr;
+  grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
   border-top: 1px solid var(--edge-strong); padding-top: var(--page-y);
 }
 .local > div { display: grid; gap: 5px; justify-items: start; align-content: start; min-width: 0; padding-right: var(--space-lg); }
 .local > div + div { border-left: 1px solid var(--edge-strong); padding-left: var(--page-x); }
+.local > div:last-child { padding-right: 0; }
 .local span { color: var(--muted); font-size: 12px; }
 .local strong { font-weight: 550; overflow-wrap: anywhere; font-size: 14px; }
 .local button { font-size: 14px; font-weight: 600; }
@@ -237,3 +238,33 @@ meter::-webkit-meter-bar { background: var(--edge); }
 #speaker-output { font-size: 14px; }
 #routes-panel .route-card { gap: var(--space-xs); }
 #routes-panel .route-card ul:not(:empty) { margin-top: var(--space-xs); }
+
+
+.camera-banner {
+  position: sticky; top: 66px; z-index: 1; display: flex; align-items: center;
+  justify-content: space-between; padding: var(--space-sm) max(var(--page-x), (100vw - 1010px) / 2); gap: var(--space-sm);
+  background: var(--ink); color: var(--on-ink); overflow-wrap: anywhere;
+}
+.camera-banner button { color: var(--ink); flex: none; }
+@media (max-height: 560px) { .camera-banner { top: 50px; } }
+#camera-routes, .page-head, :focus-visible { scroll-margin-top: 140px; }
+#audio-channels:not([hidden]) + #camera-routes { margin-top: var(--space-lg); }
+#camera-routes .label-line { margin: 0; }
+.camera-controls, #camera-route-list { display: grid; align-items: start; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-lg); }
+.video-panel { grid-column: 1 / -1; display: grid; gap: var(--space-sm); min-width: 0; }
+.video-panel canvas { display: block; width: 100%; max-height: 360px; object-fit: contain; border-radius: var(--radius); background: var(--sunken); }
+#webcam-line button { flex: none; }
+#webcam-line { border-top: 1px solid var(--edge); padding-top: var(--space-sm); }
+#camera-route-list > :only-child { grid-column: 1 / -1; }
+@media (max-width: 720px) {
+  .camera-controls, #camera-route-list { grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); }
+  .peer-bar { flex-wrap: wrap; }
+  .peer-bar select { flex-basis: 55%; }
+  .topbar, .topbar nav { gap: var(--space-sm); }
+  .brand { font-size: 17px; gap: var(--space-xs); }
+  .brand svg { width: 22px; }
+  .camera-banner { padding-inline: var(--space-md); }
+  .camera-banner button, .channel button, .peer-bar select, .channel select { min-height: 44px; }
+  .main select, .main input:not([type="checkbox"]):not([type="range"]) { font-size: 16px; }
+}
+@media (max-width: 365px) { .brand svg { display: none; } }

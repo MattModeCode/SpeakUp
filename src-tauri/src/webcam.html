@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>SpeakUp! camera</title>
+<style>
+  body { margin: 0; background: black }
+  canvas { width: 100vw; height: 100vh; object-fit: contain; display: block }
+</style>
+<canvas></canvas>
+<script>
+  const canvas = document.querySelector("canvas");
+  const context = canvas.getContext("2d");
+  let clear;
+  async function next() {
+    try {
+      const response = await fetch("frame", { cache: "no-store", signal: AbortSignal.timeout(1000) });
+      const jpeg = await response.blob();
+      if (!response.ok || !jpeg.size) throw Error();
+      const image = await createImageBitmap(jpeg);
+      if (canvas.width !== image.width) canvas.width = image.width;
+      if (canvas.height !== image.height) canvas.height = image.height;
+      context.drawImage(image, 0, 0);
+      image.close();
+      clearTimeout(clear);
+      clear = setTimeout(() => canvas.width = 0, 1000);
+    } catch {
+      canvas.width = 0;
+    }
+    setTimeout(next, 50);
+  }
+  next();
+</script>

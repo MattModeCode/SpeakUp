@@ -1,0 +1,9 @@
+{
+  "productName": "SpeakUp",
+  "bundle": {
+    "iOS": {
+      "minimumSystemVersion": "17.0",
+      "frameworks": ["AVFoundation", "AudioToolbox", "CoreMedia", "CoreVideo", "CoreImage", "ImageIO"]
+    }
+  }
+}

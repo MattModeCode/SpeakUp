@@ -1,18 +1,19 @@
+#[cfg(desktop)]
 use std::{
     cell::UnsafeCell,
     ffi::{c_char, c_int, c_void, CStr},
     slice,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use crossbeam_queue::ArrayQueue;
+use std::sync::Arc;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-use crate::audio::{Packet, Packetizer};
+use crate::audio::Packet;
+#[cfg(desktop)]
+use crate::audio::Packetizer;
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 extern "C" {
@@ -40,6 +41,7 @@ pub fn watchdog() {
     }
 }
 
+#[cfg(desktop)]
 struct Context {
     stop: CancellationToken,
     report: Box<dyn Fn(&str) + Send + Sync>,
@@ -49,6 +51,7 @@ struct Context {
     packetizer: UnsafeCell<Packetizer>,
 }
 
+#[cfg(desktop)]
 extern "C" fn frames(context: *mut c_void, input: *const f32, count: usize, sample_rate: u32) {
     let context = unsafe { &*context.cast::<Context>() };
     if input.is_null() || count == 0 || count > 65_536 || !context.ready.load(Ordering::Acquire) {
@@ -63,11 +66,13 @@ extern "C" fn frames(context: *mut c_void, input: *const f32, count: usize, samp
     }
 }
 
+#[cfg(desktop)]
 extern "C" fn should_stop(context: *mut c_void) -> c_int {
     let context = unsafe { &*context.cast::<Context>() };
     c_int::from(context.stop.is_cancelled())
 }
 
+#[cfg(desktop)]
 extern "C" fn status(context: *mut c_void, value: *const c_char) {
     let context = unsafe { &*context.cast::<Context>() };
     if let Ok(value) = unsafe { CStr::from_ptr(value) }.to_str() {
@@ -83,6 +88,7 @@ pub struct Capture {
     pub ended: oneshot::Receiver<Result<(), String>>,
 }
 
+#[cfg(desktop)]
 pub fn start(
     stop: CancellationToken,
     report: impl Fn(&str) + Send + Sync + 'static,
@@ -127,4 +133,12 @@ pub fn start(
         })
         .map_err(|e| e.to_string())?;
     Ok(Capture { packets, ended })
+}
+
+#[cfg(mobile)]
+pub fn start(
+    _: CancellationToken,
+    _: impl Fn(&str) + Send + Sync + 'static,
+) -> Result<Capture, String> {
+    Err("System audio capture requires a desktop.".into())
 }

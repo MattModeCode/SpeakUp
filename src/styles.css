@@ -1,5 +1,6 @@
 html, body, .app { min-height: 100%; }
 .app { min-height: 100vh; }
+.main { overflow: visible; }
 .rail { position: sticky; top: 0; height: 100vh; padding-top: var(--page-y); }
 .rail-logo .logo-wave { fill: none; stroke: var(--ground); stroke-width: 2.25; }
 .rail-sync { margin-top: auto; }
@@ -80,3 +81,23 @@ html, body, .app { min-height: 100%; }
 .route-form .field-grid { width: 100%; }
 .route-card { display: grid; gap: var(--space-sm); padding-block: var(--space-md); border-top: 1px solid var(--edge); }
 .route-card .audio-source { padding-inline: 0; }
+
+.camera-banner {
+  position: sticky; top: 0; z-index: 3; display: flex; align-items: center;
+  justify-content: space-between; padding: var(--space-sm) var(--page-x); gap: var(--space-sm);
+  background: var(--ink); color: var(--on-ink); overflow-wrap: anywhere;
+}
+.camera-banner button { color: var(--ink); flex: none; }
+#camera-routes, .page-head, :focus-visible { scroll-margin-top: 110px; }
+.route-card h3 { overflow-wrap: anywhere; }
+.video-panel, .video-panel details[open] { display: grid; gap: var(--space-sm); min-width: 0; }
+.video-panel canvas { display: block; max-width: 100%; width: 480px; max-height: 360px; object-fit: contain; border-radius: var(--radius); background: var(--sunken); }
+.video-panel details > :not(summary) { margin-top: var(--space-sm); }
+@media (max-width: 510px) {
+  .page, .rail, .camera-banner { padding-top: max(var(--space-md), env(safe-area-inset-top)); }
+  .page { padding-inline: var(--space-sm); }
+  .group, .route-card, .route-form { grid-template-columns: minmax(0, 1fr); }
+  .form-actions, .camera-banner { flex-wrap: wrap; }
+  .form-actions button, .camera-banner button, .field-grid :is(select, input) { min-height: 44px; }
+  .field-grid :is(select, input) { font-size: 16px; }
+}

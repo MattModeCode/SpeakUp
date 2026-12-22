@@ -8,6 +8,7 @@
 </head>
 <body>
   <svg aria-hidden="true" class="svg-definitions" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="camera-icon" viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4"/></symbol>
     <symbol id="mixer-icon" viewBox="0 0 24 24"><path d="M5 3v6m0 4v8M12 3v10m0 4v4M19 3v2m0 4v12M3 9h4m3 8h4m3-12h4"/></symbol>
     <symbol id="settings-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="7"/></symbol>
     <symbol id="link-icon" viewBox="0 0 24 24"><path d="m10 13 4-4m-5 7-2 2a3.5 3.5 0 0 1-5-5l4-4a3.5 3.5 0 0 1 5 0m2-1 2-2a3.5 3.5 0 0 1 5 5l-4 4a3.5 3.5 0 0 1-5 0"/></symbol>
@@ -21,15 +22,20 @@
     <aside class="rail" aria-label="SpeakUp!">
       <div class="rail-logo" aria-hidden="true"><svg viewBox="0 0 36 36"><rect class="logo-tile" width="36" height="36" rx="10"/><path class="logo-wave" d="M9 15v6m4.5-10v14M18 8v20m4.5-16v12m4.5-9v6"/></svg></div>
       <nav class="rail-nav" aria-label="Main navigation">
-        <button id="audio-nav" type="button" aria-controls="audio-page" aria-current="page"><svg aria-hidden="true"><use href="#mixer-icon"/></svg>Audio<span id="rail-badge" class="rail-badge" hidden></span></button>
+        <button id="audio-nav" type="button" aria-controls="audio-page" aria-current="page"><svg aria-hidden="true"><use href="#mixer-icon"/></svg>Session<span id="rail-badge" class="rail-badge" hidden></span></button>
+        <button id="camera-nav" type="button" aria-controls="camera-routes" hidden><svg aria-hidden="true"><use href="#camera-icon"/></svg>Cameras<span id="camera-badge" class="rail-badge" hidden></span></button>
         <button id="settings-nav" type="button" aria-controls="settings-page"><svg aria-hidden="true"><use href="#settings-icon"/></svg>Settings</button>
       </nav>
       <span id="rail-status" class="rail-sync">Idle</span>
     </aside>
     <main id="main" class="main" tabindex="-1">
+      <div class="camera-banner" id="camera-banner" hidden>
+        <span role="status" id="camera-status"></span>
+        <button class="chip-button small" type="button" id="camera-action"></button>
+      </div>
       <section id="audio-page" class="page" aria-labelledby="audio-title">
         <header class="page-head">
-          <h1 id="audio-title" class="headline" tabindex="-1">Audio</h1>
+          <h1 id="audio-title" class="headline" tabindex="-1">Session</h1>
           <div class="head-tools">
             <span id="role-pill" class="pill" hidden><span class="pill-dot"></span><span id="role-label"></span></span>
             <button id="stop" type="button" class="chip-button" hidden>Stop session</button>
@@ -37,13 +43,13 @@
         </header>
         <div id="audio-notice" class="inline-notice" hidden><p id="audio-message" role="status"></p><button id="dismiss-notice" type="button" class="icon-button" aria-label="Dismiss message"><svg aria-hidden="true"><use href="#close-icon"/></svg></button></div>
         <div id="idle-panel">
-          <div class="mode-bar" role="group" aria-label="Audio role">
+          <div class="mode-bar" role="group" aria-label="Session role">
             <button id="host-mode" type="button" class="chip-button" aria-pressed="true" aria-controls="host-form">Host a session</button>
             <button id="send-mode" type="button" class="chip-button" aria-pressed="false" aria-controls="send-form">Join a session</button>
           </div>
           <form id="host-form" class="group setup-group" aria-labelledby="host-title">
             <h2 id="host-title">Start a session</h2>
-            <p class="muted">Create an invite to connect laptops and share speakers or microphones.</p>
+            <p class="muted">Create an invite to connect laptops and share speakers, microphones or cameras.</p>
             <div class="field-grid">
               <label for="host-network">Connection</label>
               <select id="host-network"><option value="network">Shared Wi-Fi or LAN</option><option value="direct">Direct Ethernet</option><option value="wired">Wired inputs only</option></select>
@@ -61,7 +67,7 @@
           </form>
           <form id="send-form" class="group setup-group" aria-labelledby="send-title" hidden>
             <h2 id="send-title">Connect to a laptop</h2>
-            <p class="muted">Pair once, then choose which laptop shares its speakers or microphone.</p>
+            <p class="muted">Pair with the host, then request access to each device separately.</p>
             <div class="field-grid">
               <label for="sender-name">Device name</label><input id="sender-name" required maxlength="48" autocomplete="off" placeholder="e.g. Office laptop">
               <label for="sender-invite">Host invite</label><input id="sender-invite" required type="text" maxlength="512" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste the invite from the host">
@@ -102,6 +108,25 @@
           </section>
         </div>
         <div id="routes-panel" class="panel-stack" hidden>
+          <section id="camera-routes" class="group" aria-labelledby="camera-routes-title">
+            <div class="panel-heading"><svg aria-hidden="true"><use href="#camera-icon"/></svg><h2 id="camera-routes-title" tabindex="-1">Cameras</h2></div>
+            <p class="muted body-small" id="camera-hint">Both devices must agree before video starts. Microphones stay separate.</p>
+            <div class="field-grid">
+              <label for="camera-device">Your camera</label><select id="camera-device"></select>
+            </div>
+            <form id="camera-route-form" class="route-form">
+              <div class="field-grid">
+                <label for="camera-peer">Paired device</label><select id="camera-peer" required></select>
+                <label for="camera-direction">Video direction</label>
+                <select id="camera-direction"><option value="receive">Use their camera here</option><option value="send">Share my camera with them</option></select>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="chip-button">Request camera</button>
+                <button id="refresh-cameras" type="button" class="text-button">Refresh cameras</button>
+              </div>
+            </form>
+            <ul id="camera-route-list" class="stack clean-list"></ul>
+          </section>
           <section id="speaker-routes" class="group" aria-labelledby="speaker-routes-title">
             <h2 id="speaker-routes-title" tabindex="-1">Speakers</h2>
             <form id="speaker-route-form" class="route-form">
@@ -155,6 +180,21 @@
       </section>
     </main>
   </div>
+  <template id="video-template">
+    <div class="video-panel">
+      <canvas width="0" height="0" role="img"></canvas>
+      <p class="muted body-small" role="status">Waiting for video…</p>
+      <details class="network-options" hidden>
+        <summary>Use as a webcam in other apps</summary>
+        <p class="body-small">Add a Browser source in OBS Studio and paste this private link. Use 1280 × 720, choose the source in Virtual Camera settings and start Virtual Camera. Select OBS Virtual Camera in your calling app.</p>
+        <div class="inline-fields">
+          <button class="chip-button small" type="button">Copy OBS link</button>
+          <input type="text" readonly hidden aria-label="Private OBS link" spellcheck="false">
+        </div>
+        <p class="muted body-small" role="status">The link works on this computer until sharing stops.</p>
+      </details>
+    </div>
+  </template>
   <template id="source-template">
     <li class="ticket audio-source">
       <div class="source-heading"><svg class="source-symbol" aria-hidden="true"><use/></svg><div class="source-identity"><h3 class="title"></h3><p class="source-detail body-small"></p></div></div>

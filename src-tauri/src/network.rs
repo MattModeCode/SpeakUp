@@ -414,7 +414,7 @@ impl Invite {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     const HEX: &[u8] = b"0123456789abcdef";
     let mut output = String::with_capacity(bytes.len() * 2);
     for &byte in bytes {
@@ -443,7 +443,8 @@ fn transport() -> Arc<TransportConfig> {
             Duration::from_secs(5).try_into().expect("valid timeout"),
         ))
         .max_concurrent_bidi_streams(1u8.into())
-        .max_concurrent_uni_streams(0u8.into())
+        .max_concurrent_uni_streams(2u8.into())
+        .stream_receive_window((512u32 * 1024 + 8).into())
         .datagram_receive_buffer_size(Some(16_384))
         .datagram_send_buffer_size(8_192)
         .allow_spin(false);
@@ -682,8 +683,16 @@ async fn connect_path(
     Ok((endpoint, connection))
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+pub enum CameraMode {
+    Desktop,
+    Mobile,
+}
+
 #[derive(Deserialize, Serialize)]
 pub struct Request {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<CameraMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routing: Option<u8>,
     pub token: [u8; 32],
@@ -693,6 +702,7 @@ pub struct Request {
 #[derive(Deserialize, Serialize)]
 pub enum Reply {
     Paired(String),
+    CameraPaired(String),
     Waiting,
     Accepted,
     Rejected(String),
@@ -953,6 +963,7 @@ mod tests {
             &mut send,
             &Request {
                 routing: None,
+                camera: None,
                 token: invite.token,
                 name: "Test".into(),
             },

@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     audio::{self, Packet, Slots, SourcePipe, SOURCES, WIRE_BYTES},
-    capture,
+    camera, capture,
     network::{self, Invite, Reply, Request},
 };
 
@@ -372,6 +372,8 @@ fn get_state(app: State<'_, App>) -> Snapshot {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Devices {
+    mobile: bool,
+    cameras: Vec<camera::Device>,
     microphones: Vec<audio::Input>,
     microphone_ready: bool,
     interfaces: Vec<network::Interface>,
@@ -381,10 +383,20 @@ struct Devices {
 #[tauri::command]
 async fn get_devices() -> Result<Devices, String> {
     tokio::task::spawn_blocking(|| Devices {
-        microphones: audio::microphones().unwrap_or_default(),
-        microphone_ready: audio::microphone_ready(),
+        mobile: cfg!(mobile),
+        cameras: camera::devices(),
+        microphones: if cfg!(mobile) {
+            vec![]
+        } else {
+            audio::microphones().unwrap_or_default()
+        },
+        microphone_ready: !cfg!(mobile) && audio::microphone_ready(),
         interfaces: network::interfaces(),
-        inputs: audio::inputs().unwrap_or_default(),
+        inputs: if cfg!(mobile) {
+            vec![]
+        } else {
+            audio::inputs().unwrap_or_default()
+        },
     })
     .await
     .map_err(|e| e.to_string())
@@ -399,6 +411,9 @@ fn start_host(
     name: Option<String>,
 ) -> Result<(), String> {
     let app = app.inner().clone();
+    if cfg!(mobile) {
+        return Err("Join a desktop session to share a camera.".into());
+    }
     let mut host = Host::new(direct);
     if let Some(name) = name {
         if !network::valid_name(&name) {
@@ -590,11 +605,14 @@ async fn receive_sender(
         return;
     }
     if pairing {
-        if network::write(&mut send, &Reply::Paired(host.name.clone()))
-            .await
-            .is_ok()
-        {
-            let _ = routes::serve(host, id, name, conn, send, recv, stop, true).await;
+        let reply = if request.camera.is_some() {
+            Reply::CameraPaired(host.name.clone())
+        } else {
+            Reply::Paired(host.name.clone())
+        };
+        if network::write(&mut send, &reply).await.is_ok() {
+            let _ =
+                routes::serve(host, id, name, conn, send, recv, stop, true, request.camera).await;
         }
         return;
     }
@@ -645,6 +663,9 @@ async fn receive_audio(conn: &Connection, stop: &CancellationToken, pipe: &Sourc
 #[tauri::command]
 fn start_sender(app: State<'_, App>, invite: String, name: String) -> Result<(), String> {
     let invite = Invite::parse(&invite)?;
+    if cfg!(mobile) {
+        return Err("Join a camera-enabled session.".into());
+    }
     let name = name.trim().to_owned();
     if !network::valid_name(&name) {
         return Err("Enter a device name of up to 48 characters.".into());
@@ -672,6 +693,7 @@ async fn run_sender(
             &mut send,
             &Request {
                 routing: None,
+                camera: None,
                 token: invite.token,
                 name,
             },
@@ -767,6 +789,11 @@ fn start_pair(app: State<'_, App>, invite: String, name: String) -> Result<(), S
                 &mut send,
                 &Request {
                     routing: Some(1),
+                    camera: Some(if cfg!(mobile) {
+                        network::CameraMode::Mobile
+                    } else {
+                        network::CameraMode::Desktop
+                    }),
                     token: invite.token,
                     name,
                 },
@@ -781,7 +808,9 @@ fn start_pair(app: State<'_, App>, invite: String, name: String) -> Result<(), S
             }
             app.update(id, Some("waiting"), None);
             match network::read::<Reply>(&mut recv).await? {
-                Reply::Paired(name) if network::valid_name(&name) => Ok((endpoint, conn, send, recv, name)),
+                Reply::CameraPaired(name) if network::valid_name(&name) => Ok((endpoint, conn, send, recv, name, Some(network::CameraMode::Desktop))),
+                Reply::Paired(name) if !cfg!(mobile) && network::valid_name(&name) => Ok((endpoint, conn, send, recv, name, None)),
+                Reply::Paired(_) => Err("Update SpeakUp! on the host for camera sharing.".into()),
                 Reply::Rejected(error) => Err(error),
                 _ => Err("Update SpeakUp on the host for microphone and speaker routes, or use legacy speaker sharing.".into()),
             }
@@ -789,9 +818,9 @@ fn start_pair(app: State<'_, App>, invite: String, name: String) -> Result<(), S
         let result = tokio::select! {
             _ = stop.cancelled() => Ok(()),
             result = tokio::time::timeout(JOIN_TIMEOUT + Duration::from_secs(10), handshake) => match result {
-                Ok(Ok((_endpoint, conn, send, recv, name))) => {
+                Ok(Ok((_endpoint, conn, send, recv, name, camera))) => {
                     app.update(id, Some("paired"), None);
-                    routes::serve(host, id, name, conn, send, recv, stop.clone(), false).await
+                    routes::serve(host, id, name, conn, send, recv, stop.clone(), false, camera).await
                 }
                 Ok(Err(error)) => Err(error),
                 Err(_) => Err("Pairing timed out. Try the invite again.".into()),
@@ -841,6 +870,28 @@ fn decide_route(
     device_id: Option<String>,
 ) -> Result<(), String> {
     routes::decide(app.routing()?, source_id(&id)?, allow, device_id)
+}
+
+#[tauri::command]
+fn camera_frame(app: State<'_, App>, id: String) -> Result<tauri::ipc::Response, String> {
+    let video = app.routing()?.router.video(source_id(&id)?, false)?;
+    Ok(tauri::ipc::Response::new(
+        video
+            .current()
+            .map(|jpeg| jpeg.to_vec())
+            .unwrap_or_default(),
+    ))
+}
+
+#[tauri::command]
+async fn camera_output(app: State<'_, App>, id: String) -> Result<String, String> {
+    if cfg!(mobile) {
+        return Err("Webcam output requires a desktop.".into());
+    }
+    let video = app.routing()?.router.video(source_id(&id)?, true)?;
+    crate::webcam::open(video)
+        .await
+        .map_err(|err| format!("Could not open the local camera output. {err}"))
 }
 
 #[tauri::command]
@@ -959,6 +1010,8 @@ pub fn run() {
             request_route,
             decide_route,
             stop_route,
+            camera_frame,
+            camera_output,
             set_route,
             crate::setup::install_microphone
         ])
@@ -1027,6 +1080,7 @@ mod tests {
             &mut send,
             &Request {
                 routing: None,
+                camera: None,
                 token: invite.token,
                 name: "Laptop".into(),
             },
@@ -1065,6 +1119,7 @@ mod tests {
             &mut send,
             &Request {
                 routing: None,
+                camera: None,
                 token: invite.token,
                 name: "Laptop".into(),
             },

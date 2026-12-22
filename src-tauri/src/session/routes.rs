@@ -8,6 +8,7 @@ use tokio::sync::mpsc;
 pub(super) enum Media {
     Speaker,
     Microphone,
+    Camera,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -44,6 +45,7 @@ struct Peer {
     id: u64,
     name: String,
     host_side: bool,
+    camera: Option<network::CameraMode>,
     conn: Connection,
     control: mpsc::Sender<Control>,
     stop: CancellationToken,
@@ -75,6 +77,7 @@ struct Route {
     pipe: Arc<SourcePipe>,
     device_id: Option<String>,
     slot: Option<usize>,
+    video: Option<Arc<camera::Video>>,
     stop: CancellationToken,
 }
 
@@ -82,6 +85,8 @@ struct Route {
 pub(super) struct PeerView {
     id: String,
     name: String,
+    camera: bool,
+    audio: bool,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -108,7 +113,6 @@ pub(super) struct Book {
 
 pub(super) struct Router {
     book: Mutex<Book>,
-    sequence: AtomicU64,
     mic_slots: Arc<Slots>,
     mic_worker: tokio::sync::Mutex<bool>,
     // A previous native capture must restore the playback device before a new one takes it.
@@ -119,7 +123,6 @@ impl Default for Router {
     fn default() -> Self {
         Self {
             book: Default::default(),
-            sequence: AtomicU64::new(1 << 32),
             mic_slots: Arc::new(array::from_fn(|_| Default::default())),
             mic_worker: Default::default(),
             system_capture: Default::default(),
@@ -154,12 +157,14 @@ impl Router {
         view.peers.extend(book.peers.values().map(|p| PeerView {
             id: p.id.to_string(),
             name: p.name.clone(),
+            camera: p.camera.is_some(),
+            audio: !cfg!(mobile) && p.camera != Some(network::CameraMode::Mobile),
         }));
         view.routes
             .extend(book.routes.iter().map(|(id, r)| RouteView {
                 id: id.to_string(),
                 peer_id: r.peer.to_string(),
-                device_id: if r.direction == Direction::Send && r.kind == Media::Microphone {
+                device_id: if r.direction == Direction::Send && r.kind != Media::Speaker {
                     r.device_id.clone()
                 } else {
                     None
@@ -175,17 +180,37 @@ impl Router {
             }));
     }
 
+    pub(super) fn video(&self, id: u64, receive_only: bool) -> Result<Arc<camera::Video>, String> {
+        self.book
+            .lock()
+            .unwrap()
+            .routes
+            .get(&id)
+            .filter(|r| {
+                !r.stop.is_cancelled() && (!receive_only || r.direction == Direction::Receive)
+            })
+            .and_then(|r| r.video.clone())
+            .ok_or_else(|| "That camera is no longer shared.".into())
+    }
+
     pub(super) fn set(&self, id: u64, volume: u32, muted: bool) -> Result<(), String> {
         let book = self.book.lock().unwrap();
         let route = book
             .routes
             .get(&id)
-            .filter(|r| r.direction == Direction::Receive)
+            .filter(|r| r.direction == Direction::Receive && r.kind != Media::Camera)
             .ok_or("That incoming route has ended.")?;
         route.pipe.volume.store(volume.min(100), Relaxed);
         route.pipe.muted.store(muted, Relaxed);
         Ok(())
     }
+}
+
+fn selected_camera(id: &Option<String>) -> Result<(), String> {
+    if id.as_ref().is_none_or(|s| s.is_empty() || s.contains('\0')) {
+        return Err("Select a camera before sharing.".into());
+    }
+    Ok(())
 }
 
 fn reserve(
@@ -208,6 +233,23 @@ fn reserve(
         .any(|r| r.peer == peer_id && r.kind == kind && r.direction == direction)
     {
         return Err("This route already exists.".into());
+    }
+    if kind == Media::Camera {
+        if peer.camera.is_none() {
+            return Err("Update SpeakUp! on both devices to share cameras.".into());
+        }
+        if book
+            .routes
+            .values()
+            .any(|r| r.kind == kind && r.direction == direction)
+        {
+            return Err("Stop the current camera route in this direction first.".into());
+        }
+        if incoming.is_none() && direction == Direction::Send {
+            selected_camera(&device_id)?;
+        }
+    } else if cfg!(mobile) || peer.camera == Some(network::CameraMode::Mobile) {
+        return Err("The phone supports camera sharing only.".into());
     }
     if kind == Media::Speaker {
         let already_sending = book
@@ -250,7 +292,9 @@ fn reserve(
             return Err("This mixer already has four sources.".into());
         }
     }
-    let id = host.router.sequence.fetch_add(1, Relaxed);
+    // Never let a delayed approval or preview read target a later session.
+    static NEXT_ROUTE: AtomicU64 = AtomicU64::new(1 << 32);
+    let id = NEXT_ROUTE.fetch_add(1, Relaxed);
     let wire = incoming.unwrap_or(id * 2 + u64::from(peer.host_side));
     if incoming.is_some()
         && ((wire % 2 == 1) == peer.host_side
@@ -273,6 +317,7 @@ fn reserve(
             stop: stop.clone(),
             pipe: Arc::new(SourcePipe::new(id, host.direct)),
             slot: None,
+            video: None,
             status: if incoming.is_some() {
                 Status::Approval
             } else {
@@ -388,10 +433,16 @@ fn activate(
         if route.status != expected {
             return Err("This route is no longer waiting for approval.".into());
         }
-        route.status = Status::Active;
         if expected == Status::Approval {
             route.device_id = device_id;
         }
+        if route.kind == Media::Camera {
+            if route.direction == Direction::Send {
+                selected_camera(&route.device_id)?;
+            }
+            route.video = Some(Arc::new(camera::Video::new(route.stop.clone())));
+        }
+        route.status = Status::Active;
         (
             peer,
             route.kind,
@@ -408,7 +459,17 @@ fn activate(
         }
     }
     tauri::async_runtime::spawn(async move {
-        let result = if direction == Direction::Send {
+        let result = if kind == Media::Camera {
+            if direction == Direction::Receive {
+                return;
+            }
+            let Ok(video) = host.router.video(id, false) else {
+                return;
+            };
+            video
+                .send(&peer.conn, wire, device.expect("validated camera"))
+                .await
+        } else if direction == Direction::Send {
             transmit(&host, &peer, wire, kind, device, stop_token).await
         } else {
             open_receiver(&host, id, &peer, kind).await
@@ -522,6 +583,7 @@ async fn transmit(
             })?
         }
         Media::Microphone => audio::start_microphone(device, stop.clone())?,
+        Media::Camera => unreachable!("camera uses a separate stream"),
     };
     let mut tick = tokio::time::interval(Duration::from_millis(2));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -560,6 +622,7 @@ pub(super) async fn serve(
     mut recv: quinn::RecvStream,
     session: CancellationToken,
     host_side: bool,
+    camera: Option<network::CameraMode>,
 ) -> Result<(), String> {
     if conn.max_datagram_size().is_none_or(|n| n < WIRE_BYTES + 8) {
         return Err("This link cannot carry real-time audio packets.".into());
@@ -569,6 +632,7 @@ pub(super) async fn serve(
         id,
         name,
         host_side,
+        camera,
         conn: conn.clone(),
         control: tx,
         stop: session.child_token(),
@@ -633,6 +697,7 @@ pub(super) async fn serve(
                     .values()
                     .find(|r| {
                         r.peer == id
+                            && r.kind != Media::Camera
                             && r.wire == wire
                             && r.direction == Direction::Receive
                             && r.status == Status::Active
@@ -648,11 +713,39 @@ pub(super) async fn serve(
         #[allow(unreachable_code)]
         Ok::<(), String>(())
     };
+    let video = async {
+        loop {
+            let mut stream = conn.accept_uni().await.map_err(|e| e.to_string())?;
+            let read = async {
+                let mut header = [0; 8];
+                if stream.read_exact(&mut header).await.is_err() {
+                    return;
+                }
+                let wire = u64::from_be_bytes(header);
+                let video = {
+                    let book = host.router.book.lock().unwrap();
+                    book.routes
+                        .values()
+                        .find(|r| {
+                            r.peer == id && r.wire == wire && r.direction == Direction::Receive
+                        })
+                        .and_then(|r| r.video.clone())
+                };
+                if let Some(video) = video {
+                    video.read(stream).await;
+                }
+            };
+            let _ = tokio::time::timeout(Duration::from_secs(1), read).await;
+        }
+        #[allow(unreachable_code)]
+        Ok::<(), String>(())
+    };
     let result = tokio::select! {
         _ = peer.stop.cancelled() => Ok(()),
         result = control_writer => result,
         result = control_reader => result,
         result = datagrams => result,
+        result = video => result,
     };
     peer.stop.cancel();
     conn.close(0u8.into(), b"Pair disconnected");
@@ -722,6 +815,7 @@ mod tests {
             &Request {
                 token,
                 routing: Some(1),
+                camera: None,
                 name: "MacBook".into(),
             },
         )
@@ -839,3 +933,6 @@ mod tests {
         assert!(host.slots.iter().all(|s| s.load().is_none()));
     }
 }
+
+#[cfg(test)]
+mod camera_tests;

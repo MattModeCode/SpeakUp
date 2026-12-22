@@ -1,12 +1,33 @@
 # SpeakUp!
 
-Pair Windows and Mac laptops to share speakers and microphones over the same connection. Each receiving laptop can mix up to four microphones into **SpeakUp Microphone**, the input selectable in calling and recording apps. The speaker mixer has its own four inputs.
+Pair Windows and Mac laptops to share cameras, speakers and microphones over the same connection. An iPhone can join a desktop session for video. Each receiving laptop can mix up to four microphones into **SpeakUp Microphone**, the input selectable in calling and recording apps. The speaker mixer has its own four inputs.
 
-## Connect two laptops
+## Connect two devices
 
 1. On either laptop, choose **Host a session**. Select **Shared Wi-Fi or LAN** or **Direct Ethernet**, select the network interface, and start hosting. Copy the invite and share it privately with the other laptop.
-2. On the other laptop, choose **Join a session**, enter its name and paste the invite. Approve the pairing request on the host.
+2. On the other device, choose **Join a session** if shown, enter its name and paste the invite. Approve the pairing request on the host.
 3. Under **Speakers** or **Microphones**, select the paired device and audio direction. Request sharing and approve it on the other laptop. Both laptops can stop a route. **Stop session** disconnects all routes on that laptop.
+
+### Share a camera
+
+Update both devices before pairing. In **Cameras**, choose the paired device. Each device can send one camera and receive one camera at the same time.
+
+- To use the other device’s camera, choose **Use their camera here** and **Request camera**. The owner selects **Your camera** and chooses **Share my camera** or **Decline**.
+- To offer your camera, select it under **Your camera**, choose **Share my camera with them** and select **Offer my camera**. The other person chooses **Accept camera** or **Decline**.
+- Allow camera access on the sending device if prompted. Both devices show a preview. **Stop camera** on the sender or **Stop receiving** on the receiver ends that direction. Sharing also ends on disconnect. A new request needs fresh approval.
+
+Pairing alone never starts video. SpeakUp! sends video over the existing encrypted connection at up to 720p and about 15 frames per second. Audio needs separate approval. If a camera is unplugged, choose **Refresh cameras** and request sharing again. On iPhone, keep SpeakUp! in the foreground.
+
+### Use the received camera in Zoom, Teams or a recorder
+
+Only the receiving computer needs [OBS Studio](https://obsproject.com/download). Skip these steps for the in-app preview.
+
+1. Below the incoming preview, expand **Use as a webcam in other apps** and choose **Copy OBS link**.
+2. In OBS, add a [Browser source](https://obsproject.com/kb/browser-source). Paste the link into **URL** and set the width to 1280 and height to 720.
+3. Open [Virtual Camera settings](https://obsproject.com/kb/virtual-camera-guide) in OBS. Choose **Source** and select that Browser source so other scenes stay private. Choose **Start Virtual Camera**.
+4. Select **OBS Virtual Camera** in your calling or recording app. Leave OBS and SpeakUp! running.
+
+The link works only on the receiving computer. Keep it private. Any local app with the link can read the video until the route ends. Paste a new link into OBS each time you connect. Stop the virtual camera in OBS when finished.
 
 ### Use Windows speakers and a Windows microphone from a Mac
 
@@ -85,6 +106,10 @@ To include the virtual microphone in a local installer, build its package first.
 
 Build installers on the corresponding platform with `npm run tauri -- build --bundles dmg -- --locked` on macOS or `npm run tauri -- build --bundles nsis -- --locked` on Windows. Desktop CI stages unsigned installer artifacts for testing. The hardware qualification record tracks readiness for distribution.
 
+### Build the iPhone companion
+
+Use a Mac with Xcode, the iOS platform and an Apple development team for device signing. After `npm ci`, run `npm run tauri -- ios init` once to generate the Xcode project. Set `APPLE_DEVELOPMENT_TEAM` to your team ID and run `npm run tauri -- ios build --open` to build for a connected iPhone with iOS 17 or later. The companion joins a desktop host and supports sending and viewing video. Virtual webcam output runs on desktops.
+
 ## Hardware qualification
 
 The end-to-end acceptance targets are p95 ≤60 ms over clean Wi-Fi and p95 ≤40 ms over direct Ethernet. The mixer displays jitter-buffer duration and packet drops. These figures are separate from end-to-end latency.
@@ -97,6 +122,9 @@ The end-to-end acceptance targets are p95 ≤60 ms over clean Wi-Fi and p95 ≤4
 | Mac full mix to Windows speakers while a Mac recorder captures the Windows mic, independently stop and restart each route | Pending physical laptops |
 | Reverse speaker and microphone directions, four-mic recording, permission denial and unplug | Pending physical devices |
 | Virtual microphone setup, repair, upgrade and removal on clean Windows and Mac systems | Pending signed installers and physical systems |
+| Mac ↔ Windows simultaneous cameras, audio isolation, unplug and permission denial | Pending physical devices |
+| iPhone camera to desktop and reverse preview, foreground exit and rejoin | Pending signed device build |
+| OBS Virtual Camera in Zoom and Teams, source cleared after stop and disconnect | Pending physical devices and calling apps |
 | Four simultaneous sources for 30 minutes | Pending physical devices |
 
 For each network direction, use a two-channel acquisition rig with one channel recording a calibrated reference pulse at source playback and the other recording the host’s wired output. Capture at least 100 pulses, subtract measured fixture delay, and record the median and p95. Check the sender separately with a microphone or electrical monitor to confirm it remains silent. With four sources, record drop counters, interruptions, and buffer drift. Record OS versions, audio devices, connection type, and result for each test. Repeat with sender exit and forced termination, cable removal, permission denial, and output route changes. Before releasing signed installers, complete the physical tests on both platforms and configure signing and notarization.
